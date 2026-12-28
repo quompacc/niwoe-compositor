@@ -8,7 +8,7 @@ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{SocketAddr, UnixListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use smithay::reexports::calloop::generic::Generic;
@@ -78,8 +78,14 @@ impl X11 {
 fn take_number() -> io::Result<(u32, PathBuf)> {
     for number in 0..DISPLAYS {
         let lock = PathBuf::from(format!("/tmp/.X{number}-lock"));
+        let socket = PathBuf::from(format!("{FOLDER}/X{number}"));
+        if left_behind(&lock) {
+            // Somebody else's cannot be removed, then the number stays taken
+            let _ = std::fs::remove_file(&socket);
+            let _ = std::fs::remove_file(&lock);
+        }
         // A socket without a lock may still have a server behind it
-        if PathBuf::from(format!("{FOLDER}/X{number}")).exists() {
+        if socket.exists() {
             continue;
         }
         let new = OpenOptions::new()
@@ -99,8 +105,16 @@ fn take_number() -> io::Result<(u32, PathBuf)> {
     Err(io::Error::other("no free display"))
 }
 
+/// Whether the server that made this lock is gone: `/tmp` outlives a crash,
+/// and here also a restart of the computer.
+fn left_behind(lock: &Path) -> bool {
+    let text = std::fs::read_to_string(lock).unwrap_or_default();
+    let owner = text.trim().parse::<u32>();
+    owner.is_ok_and(|pid| !Path::new(&format!("/proc/{pid}")).exists())
+}
+
 /// X programs knock at a file or at a name without one.
-fn doors(socket: &PathBuf) -> io::Result<[OwnedFd; 2]> {
+fn doors(socket: &Path) -> io::Result<[OwnedFd; 2]> {
     let name = SocketAddr::from_abstract_name(socket.as_os_str().as_encoded_bytes())?;
     let doors = [UnixListener::bind_addr(&name)?, UnixListener::bind(socket)?];
     Ok(doors.map(OwnedFd::from))
@@ -165,5 +179,25 @@ impl State {
             // Asked again, it would fail again
             Err(error) => tracing::warn!("no X11 programs: {PROGRAM}: {error}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_counts_as_long_as_its_owner_lives() {
+        let lock = std::env::temp_dir().join(format!("niwoe-lock-{}", std::process::id()));
+        std::fs::write(&lock, format!("{:>10}\n", std::process::id())).unwrap();
+        assert!(!left_behind(&lock));
+        // No process has a number this high
+        std::fs::write(&lock, "2147483647\n").unwrap();
+        assert!(left_behind(&lock));
+        // Being written this moment
+        std::fs::write(&lock, "").unwrap();
+        assert!(!left_behind(&lock));
+        std::fs::remove_file(&lock).unwrap();
+        assert!(!left_behind(&lock));
     }
 }

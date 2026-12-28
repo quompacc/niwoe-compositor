@@ -7,6 +7,7 @@ log=${XDG_STATE_HOME:-$HOME/.local/state}/niwoe
 dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY NIRI_SOCKET XDG_CURRENT_DESKTOP \
     XDG_SESSION_TYPE XDG_DATA_DIRS XCURSOR_THEME XCURSOR_SIZE XDPW_PERSIST_MODE
 
-pipewire &
+# Ohne DISPLAY: nur für den Piepton von X11 liefe sonst von Anfang an ein X-Server.
+env -u DISPLAY pipewire &
 niwoe-polkit-agent >"$log/polkit.log" 2>&1 &
 exec niwoe-shell >"$log/shell.log" 2>&1

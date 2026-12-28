@@ -73,13 +73,16 @@ impl State {
         })
     }
 
-    /// Buffers that stay on the graphics card.
+    /// Buffers that stay on the graphics card, if its driver tells how they
+    /// lie there. Else they come back under another name than we gave, and
+    /// would be refused: those copies go through memory.
     fn dma_constraints(&mut self) -> Option<DmabufConstraints> {
         let node = DrmNode::from_dev_id(self.node?).ok()?;
         let formats = Bind::<Dmabuf>::supported_formats(self.screen.renderer())?;
         let modifiers = |code: Fourcc| -> Vec<Modifier> {
             let of = formats.iter().filter(|f| f.code == code);
-            of.map(|f| f.modifier).collect()
+            let told = of.map(|f| f.modifier).filter(|m| *m != Modifier::Invalid);
+            told.collect()
         };
         let formats = [Fourcc::Xrgb8888, Fourcc::Argb8888].map(|code| (code, modifiers(code)));
         let formats: Vec<_> = formats.into_iter().filter(|f| !f.1.is_empty()).collect();
