@@ -41,7 +41,12 @@ cp "$schemas/org.gnome.desktop.enums.xml" "$eigen/schemas/" &&
     glib-compile-schemas "$eigen/schemas"
 
 neu="$PWD/../niwoe-shell-leiste/target/fest/release"
-[ -x "$neu/niwoe-shell" ] && PATH="$neu:$PATH"
+if [ -x "$neu/niwoe-shell" ]; then
+    PATH="$neu:$PATH"
+    # Name und Symbol der Einstellungen und des Stores, solange die installierte Leiste sie nicht hat.
+    mkdir -p "$heim/.local/share/applications"
+    cp "$neu"/../../../system/shell/*.desktop "$heim/.local/share/applications/"
+fi
 
 # Alle Programme schreiben in eine Datei, wie in der echten Sitzung. Hier erscheint nur, was den
 # Kompositor selbst betrifft.
