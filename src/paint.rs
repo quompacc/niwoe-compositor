@@ -14,7 +14,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use tiny_skia::{PathBuilder, Pixmap, PixmapMut};
 
-use crate::glass::Glass;
+use crate::glass::{Glass, Shared, Under};
 use crate::scene::Piece;
 
 /// The buttons are those of every NIWOE program, to the pixel.
@@ -23,6 +23,7 @@ pub const BAR: WindowBar = WindowBar::DEFAULT;
 pub struct Picture {
     /// Of the glass behind it.
     id: Id,
+    blur: Shared,
     buffer: MemoryRenderBuffer,
     pixels: (i32, i32),
     /// Logical.
@@ -40,20 +41,22 @@ impl Picture {
         let (format, turn) = (Fourcc::Abgr8888, Transform::Normal);
         Self {
             id: Id::new(),
+            blur: Shared::default(),
             buffer: MemoryRenderBuffer::from_slice(pixmap.data(), format, pixels, 1, turn, None),
             pixels,
             size: (w as i32, h as i32),
         }
     }
 
-    /// The picture and the glass behind it.
+    /// The picture, and the glass behind it: of `under`, the window it lies
+    /// on, if that is glass too, else its own.
     pub fn put(
         &self,
         renderer: &mut GlesRenderer,
-        x: f64,
-        y: f64,
+        (x, y): (f64, f64),
         scale: f64,
         glass: &Glass,
+        under: Option<&Under>,
         out: &mut Vec<Piece>,
     ) {
         let at = Point::<f64, Physical>::from(((x * scale).round(), (y * scale).round()));
@@ -68,7 +71,11 @@ impl Picture {
         if let Ok(image) = image {
             let place = image.geometry(scale.into());
             out.push(image.into());
-            out.extend(glass.pane(self.id.clone(), vec![place]).map(Piece::from));
+            let id = || self.id.clone();
+            let pane = under
+                .and_then(|under| glass.again(under, scale, id(), place))
+                .or_else(|| glass.pane(id(), vec![place], self.blur.clone()));
+            out.extend(pane.map(Piece::from));
         }
     }
 }

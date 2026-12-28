@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
@@ -103,6 +104,29 @@ impl Glass {
         add(root, at, whole);
     }
 
+    /// The glass of a surface once more, only at `part`: a bar laid on a
+    /// window of glass takes the place of what is written there, and shows
+    /// what the window shows. Blurring the window itself would tint the bar
+    /// twice. `None` if the window is not glass there.
+    pub fn again(
+        &self,
+        under: &Under,
+        scale: f64,
+        id: Id,
+        part: Rectangle<i32, Physical>,
+    ) -> Option<Pane> {
+        let pane = self.behind(&under.surface, under.at, scale, under.whole)?;
+        let covered = pane.parts.iter().any(|glass| glass.contains_rect(part));
+        covered.then(|| Pane {
+            id,
+            look: CommitCounter::default(),
+            shown: part,
+            parts: vec![part],
+            owner: false,
+            ..pane
+        })
+    }
+
     fn behind(
         &self,
         surface: &WlSurface,
@@ -110,20 +134,28 @@ impl Glass {
         scale: f64,
         whole: Option<Rectangle<i32, Logical>>,
     ) -> Option<Pane> {
-        let asked = with_states(surface, |states| {
+        let (asked, kept) = with_states(surface, |states| {
             let mut cached = states
                 .cached_state
                 .get::<BackgroundEffectSurfaceCachedState>();
-            cached.current().blur_region.as_ref().map(rects)
+            let asked = cached.current().blur_region.as_ref().map(rects);
+            (
+                asked,
+                states.data_map.get_or_insert(Shared::default).clone(),
+            )
         });
         let parts = asked.or_else(|| whole.map(|all| vec![all]))?;
         let parts = parts.iter().map(|r| placed(*r, at, scale)).collect();
         // One pane per surface, known again in the next picture
-        self.pane(Id::from_wayland_resource(surface).namespaced(0), parts)
+        self.pane(
+            Id::from_wayland_resource(surface).namespaced(0),
+            parts,
+            kept,
+        )
     }
 
-    /// Glass at these places of the screen.
-    pub fn pane(&self, id: Id, parts: Vec<Rectangle<i32, Physical>>) -> Option<Pane> {
+    /// Glass at these places of the screen, its blur kept in `kept`.
+    pub fn pane(&self, id: Id, parts: Vec<Rectangle<i32, Physical>>, kept: Shared) -> Option<Pane> {
         let programs = self.0.clone()?;
         let around = parts
             .iter()
@@ -134,14 +166,18 @@ impl Glass {
         for r in &parts {
             (r.loc.x, r.loc.y, r.size.w, r.size.h).hash(&mut look);
         }
+        let place = Rectangle::new(
+            around.loc - Point::from((MARGIN, MARGIN)),
+            around.size + Size::from((2 * MARGIN, 2 * MARGIN)),
+        );
         Some(Pane {
             id,
             look: CommitCounter::from(look.finish() as usize),
-            place: Rectangle::new(
-                around.loc - Point::from((MARGIN, MARGIN)),
-                around.size + Size::from((2 * MARGIN, 2 * MARGIN)),
-            ),
+            place,
+            shown: place,
             parts,
+            owner: true,
+            kept,
             programs,
         })
     }
@@ -226,22 +262,38 @@ impl Programs {
     }
 }
 
+/// A window something is laid on.
+pub struct Under {
+    pub surface: WlSurface,
+    pub at: Point<i32, Physical>,
+    /// The part that is glass even if the program does not say so.
+    pub whole: Option<Rectangle<i32, Logical>>,
+}
+
 /// One piece of glass in the picture.
 #[derive(Debug)]
 pub struct Pane {
     id: Id,
     /// Changes with its shape.
     look: CommitCounter,
-    /// The glass and its margin.
+    /// The glass and its margin: what is blurred.
     place: Rectangle<i32, Physical>,
+    /// What it takes of the screen.
+    shown: Rectangle<i32, Physical>,
     /// The glass itself, on the screen.
     parts: Vec<Rectangle<i32, Physical>>,
+    /// It makes the blur; the others only show it once more.
+    owner: bool,
+    kept: Shared,
     programs: Programs,
 }
 
+/// The blur of one glass, for all who show it.
+pub type Shared = Rc<RefCell<Kept>>;
+
 /// Kept from picture to picture, as long as nothing behind it changes.
-#[derive(Default)]
-struct Kept {
+#[derive(Debug, Default)]
+pub struct Kept {
     /// Large to small. The first one is the finished blur.
     textures: Vec<GlesTexture>,
 }
@@ -283,16 +335,16 @@ impl Element for Pane {
     }
 
     fn src(&self) -> Rectangle<f64, Buffer> {
-        let size = Size::<i32, Buffer>::from((self.place.size.w, self.place.size.h));
+        let size = Size::<i32, Buffer>::from((self.shown.size.w, self.shown.size.h));
         Rectangle::from_size(size.to_f64())
     }
 
     fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
-        self.place
+        self.shown
     }
 
     fn is_framebuffer_effect(&self) -> bool {
-        true
+        self.owner
     }
 }
 
@@ -303,10 +355,9 @@ impl RenderElement<GlesRenderer> for Pane {
         frame: &mut GlesFrame<'_, '_>,
         _: Rectangle<f64, Buffer>,
         _: Rectangle<i32, Physical>,
-        cache: &UserDataMap,
+        _: &UserDataMap,
     ) -> Result<(), GlesError> {
-        let kept = cache.get_or_insert(|| RefCell::new(Kept::default()));
-        let textures = &mut kept.borrow_mut();
+        let textures = &mut self.kept.borrow_mut();
         let Some(seen) = self.seen(frame) else {
             return Ok(());
         };
@@ -349,13 +400,12 @@ impl RenderElement<GlesRenderer> for Pane {
         place: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>],
         _: &[Rectangle<i32, Physical>],
-        cache: Option<&UserDataMap>,
+        _: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        let kept = cache.and_then(|c| c.get::<RefCell<Kept>>());
-        let (Some(kept), Some(seen)) = (kept, self.seen(frame)) else {
+        let Some(seen) = self.seen(frame) else {
             return Ok(());
         };
-        let kept = kept.borrow();
+        let kept = self.kept.borrow();
         let Some(blurred) = kept.textures.first() else {
             return Ok(());
         };

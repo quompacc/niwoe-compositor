@@ -17,7 +17,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::desk::{Mode, Rect, Win, drop_at};
-use crate::glass::Pane;
+use crate::glass::{Pane, Under};
 use crate::hud::{bar_rect, chips_rect};
 use crate::state::{Held, State};
 
@@ -68,7 +68,14 @@ impl State {
 
         if let Some(rect) = chips_rect(&self.desk) {
             let chips = self.hud.chips(self.look.palette, &self.desk, scale);
-            chips.put(renderer, rect.x, rect.y, scale, &self.glass, &mut out);
+            chips.put(
+                renderer,
+                (rect.x, rect.y),
+                scale,
+                &self.glass,
+                None,
+                &mut out,
+            );
         }
         let focus = self.desk.focus();
         // The place a held window would take lies right below that window
@@ -84,13 +91,6 @@ impl State {
             let Some(known) = self.windows.get(&win.id) else {
                 continue;
             };
-            let rect = self.desk.rect(win);
-            if self.hud.over == Some(win.id) {
-                let filled = win.mode == Mode::Filled;
-                let bar = self.hud.bar(self.look.palette, filled, scale);
-                let at = bar_rect(&rect);
-                bar.put(renderer, at.x, at.y, scale, &self.glass, &mut out);
-            }
             let Some(at) = self.space.element_location(&known.window) else {
                 continue;
             };
@@ -99,6 +99,20 @@ impl State {
                 .to_f64()
                 .to_physical(scale)
                 .to_i32_round();
+            let root = known.toplevel().wl_surface();
+            let whole = known.glass.then_some(geometry);
+            if self.hud.over == Some(win.id) {
+                let filled = win.mode == Mode::Filled;
+                let bar = self.hud.bar(self.look.palette, filled, scale);
+                let place = bar_rect(&self.desk.rect(win));
+                let under = Under {
+                    surface: root.clone(),
+                    at: corner,
+                    whole,
+                };
+                let (glass, under) = (&self.glass, Some(&under));
+                bar.put(renderer, (place.x, place.y), scale, glass, under, &mut out);
+            }
             // In front: some programs draw a shadow over the edge
             if !matches!(win.mode, Mode::Filled | Mode::Fullscreen) {
                 let size = geometry.size.to_f64();
@@ -106,8 +120,6 @@ impl State {
                 let color = self.look.line(focus == Some(win.id));
                 out.extend(border(&real, scale, color));
             }
-            let root = known.toplevel().wl_surface();
-            let whole = known.glass.then_some(geometry);
             let glass = &self.glass;
             glass.surface(renderer, root, geometry.loc, corner, scale, whole, &mut out);
             if let Some(place) = place.take() {
