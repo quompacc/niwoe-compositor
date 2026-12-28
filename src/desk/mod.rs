@@ -179,6 +179,9 @@ impl Desk {
             free.x += CASCADE;
             free.y += CASCADE;
             if free.right() > area.right() || free.bottom() > area.bottom() {
+                // Whole on the desk rather than in the row
+                free.x = free.x.min(area.right() - w).max(area.x);
+                free.y = free.y.min(area.bottom() - h).max(area.y);
                 break;
             }
         }

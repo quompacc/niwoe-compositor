@@ -3,7 +3,7 @@
 
 use niwoe_scene::draw;
 use niwoe_scene::kit::{self, Rect};
-use niwoe_tokens::{Color, FileDialog, Palette, WindowBar};
+use niwoe_tokens::{Color, Palette, WindowBar};
 use niwoe_ui::scale::{self, Scale};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{
@@ -76,11 +76,7 @@ impl Picture {
 /// The ground of a bar: the tint of the file manager's glass.
 pub fn ground(out: &mut PixmapMut, p: Palette, w: f64, h: f64) {
     let all = Rect::new(0.0, 0.0, w as f32, h as f32);
-    let tint = Color {
-        a: FileDialog::cover(p, true),
-        ..p.surface
-    };
-    kit::round_fill(out, all, 0.0, tint);
+    kit::round_fill(out, all, 0.0, WindowBar::ground(p, true));
 }
 
 /// A drawing on a field of 24, strokes as thick as those of the symbols.
