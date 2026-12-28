@@ -46,9 +46,10 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .handle()
         .insert_source(events, move |event, _, state| match event {
             WinitEvent::Resized { size, scale_factor } => {
-                let scale = Scale::Fractional(scale_factor);
+                let natural = Scale::Fractional(scale_factor);
+                let scale = (!state.is_scale_chosen()).then_some(natural);
                 let output = &state.output;
-                output.change_current_state(Some(mode(size)), None, Some(scale), None);
+                output.change_current_state(Some(mode(size)), None, scale, None);
                 state.screen_changed();
             }
             WinitEvent::Input(event) => state.input(event),
@@ -86,7 +87,7 @@ struct Canvas {
 impl Canvas {
     fn draw(&mut self, state: &mut State) -> Result<(), Box<dyn std::error::Error>> {
         let pieces = state.pieces();
-        let ground = state.look.ground();
+        let ground = state.ground();
         let Screen::Nested(backend) = &mut state.screen else {
             return Ok(());
         };

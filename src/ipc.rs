@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 
 use niri_ipc::{
     Action, Cast, CastKind, CastTarget, Event, KeyboardLayouts, LogicalOutput, Mode, Output, Reply,
-    Request, Response, Timestamp, Transform, Window, WindowLayout, Workspace,
-    WorkspaceReferenceArg as To,
+    Request, Response, Timestamp, Window, WindowLayout, Workspace, WorkspaceReferenceArg as To,
 };
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode as Readiness, PostAction};
@@ -21,6 +20,7 @@ use smithay::reexports::wayland_server::Resource;
 
 use crate::capture::Source;
 use crate::desk::{SPACES, Win};
+use crate::screen::turn_told;
 use crate::state::State;
 use crate::windows::Known;
 
@@ -35,7 +35,7 @@ pub struct Ipc {
     /// Who wants to hear of every change.
     followers: Vec<UnixStream>,
     /// What they heard last.
-    told: [String; 3],
+    told: [String; 4],
 }
 
 impl Drop for Ipc {
@@ -147,8 +147,13 @@ impl State {
                 let mut all = self.windows_told().into_iter();
                 Ok(Response::FocusedWindow(all.find(|w| w.is_focused)))
             }
+            Request::KeyboardLayouts => Ok(Response::KeyboardLayouts(self.keyboard_told())),
             Request::Casts => Ok(Response::Casts(self.casts_told())),
             Request::EventStream => return self.add_follower(stream),
+            Request::Output { output, action } => {
+                let done = self.configure_screen(&output, action);
+                done.map(Response::OutputConfigChanged)
+            }
             Request::Action(action) => self.act(action).map(|()| Response::Handled),
             other => Err(format!("not known here: {other:?}")),
         };
@@ -216,6 +221,8 @@ impl State {
                     .then_some(())
                     .ok_or_else(gone)?;
             }
+            Action::PowerOffMonitors {} => self.sleep(),
+            Action::PowerOnMonitors {} => self.wake(),
             Action::Quit { .. } => self.signal.stop(),
             other => return Err(format!("not known here: {other:?}")),
         }
@@ -265,7 +272,7 @@ impl State {
                 width: screen.w as u32,
                 height: screen.h as u32,
                 scale: self.output.current_scale().fractional_scale(),
-                transform: Transform::Normal,
+                transform: turn_told(self.output.current_transform()),
             }),
         }
     }
@@ -356,6 +363,13 @@ impl State {
         casts.collect()
     }
 
+    fn keyboard_told(&self) -> KeyboardLayouts {
+        KeyboardLayouts {
+            names: vec![self.look.keyboard.layout.clone()],
+            current_idx: 0,
+        }
+    }
+
     fn pid(&self, known: &Known) -> Option<i32> {
         let client = known.toplevel().wl_surface().client()?;
         client.get_credentials(&self.display).ok().map(|c| c.pid)
@@ -367,18 +381,12 @@ impl State {
         let Ok(mut follower) = stream.try_clone() else {
             return false;
         };
-        let keyboard = Event::KeyboardLayoutsChanged {
-            keyboard_layouts: KeyboardLayouts {
-                names: vec![self.look.keyboard.clone()],
-                current_idx: 0,
-            },
-        };
         let all = [
             json(&Reply::Ok(Response::Handled)),
             json(&self.workspaces_event()),
             json(&self.windows_event()),
             json(&self.casts_event()),
-            json(&keyboard),
+            json(&self.keyboard_event()),
         ];
         let heard = say(&mut follower, &all.join("\n"));
         if heard {
@@ -399,6 +407,12 @@ impl State {
         }
     }
 
+    fn keyboard_event(&self) -> Event {
+        Event::KeyboardLayoutsChanged {
+            keyboard_layouts: self.keyboard_told(),
+        }
+    }
+
     fn casts_event(&self) -> Event {
         Event::CastsChanged {
             casts: self.casts_told(),
@@ -415,6 +429,7 @@ impl State {
             json(&self.workspaces_event()),
             json(&self.windows_event()),
             json(&self.casts_event()),
+            json(&self.keyboard_event()),
         ];
         let news = now.iter().zip(&self.ipc.told).filter(|(a, b)| a != b);
         let news: Vec<_> = news.map(|(line, _)| line.clone()).collect();

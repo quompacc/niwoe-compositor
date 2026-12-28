@@ -52,6 +52,9 @@ fn border(rect: &Rect, scale: f64, color: [f32; 4]) -> impl Iterator<Item = Piec
 impl State {
     pub fn pieces(&mut self) -> Vec<Piece> {
         let mut out = Vec::new();
+        if self.asleep {
+            return out;
+        }
         self.program_pointer(Point::default(), &mut out);
         self.desktop_pieces(&mut out);
         out
@@ -135,6 +138,10 @@ impl State {
     /// The picture is out: programs may draw the next one.
     pub fn shown(&mut self) {
         self.lock_shown();
+        self.dirty = false;
+        if self.asleep {
+            return;
+        }
         // Behind the lock screen nobody has to draw
         if !self.lock.hides() {
             self.programs_shown();
@@ -149,7 +156,6 @@ impl State {
                 |_, _| Some(output.clone()),
             );
         }
-        self.dirty = false;
         self.capture_shown();
     }
 

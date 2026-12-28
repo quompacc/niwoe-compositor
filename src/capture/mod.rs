@@ -72,12 +72,12 @@ impl Who {
         }
     }
 
-    fn answer(self, size: Size<i32, Physical>, made: bool) {
+    fn answer(self, size: Size<i32, Physical>, turn: Transform, made: bool) {
         // Counted by the clock programs compare it with
         let time = Duration::from(Clock::<Monotonic>::new().now());
         match self {
             Self::Wlr(asked) => asked.answer(size, made.then_some(time)),
-            Self::Ext(asked) => asked.answer(size, made.then_some(time)),
+            Self::Ext(asked) => asked.answer(size, turn, made.then_some(time)),
         }
     }
 }
@@ -158,11 +158,20 @@ impl State {
 
     fn fulfil(&mut self, wanted: Wanted) {
         let made = self.copy(&wanted);
+        let turn = self.capture_turn(wanted.source);
         if let Err(error) = &made {
             tracing::warn!("no copy of {:?}: {error}", wanted.source);
         }
         wanted.seen.store(self.capture.picture, Ordering::Relaxed);
-        wanted.who.answer(wanted.part.size, made.is_ok());
+        wanted.who.answer(wanted.part.size, turn, made.is_ok());
+    }
+
+    /// How a copy lies in memory: that of the screen like the screen itself.
+    fn capture_turn(&self, source: Source) -> Transform {
+        match source {
+            Source::Screen => self.output.current_transform(),
+            Source::Window(_) => Transform::Normal,
+        }
     }
 
     fn copy(&mut self, wanted: &Wanted) -> Result<(), Box<dyn Error>> {
@@ -175,6 +184,7 @@ impl State {
             Source::Window(id) => self.window_copied(id, wanted.pointer),
         };
         let scale = self.output.current_scale().fractional_scale();
+        let turn = self.capture_turn(wanted.source);
         let ground = self.look.ground();
         let renderer = self.screen.renderer();
         let pixels = Size::<i32, Buffer>::from((size.w, size.h));
@@ -185,7 +195,7 @@ impl State {
         };
         let texture = self.capture.texture.insert(texture);
         let mut made = renderer.bind(texture)?;
-        let mut damage = OutputDamageTracker::new(size, scale, Transform::Normal);
+        let mut damage = OutputDamageTracker::new(size, scale, turn);
         damage.render_output(renderer, &mut made, 0, &pieces, ground)?;
 
         let (from, to) = (wanted.part, Rectangle::from_size(wanted.part.size));

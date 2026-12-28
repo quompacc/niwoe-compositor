@@ -91,7 +91,12 @@ impl State {
         let Some(part) = part else { return Some(all) };
         let scale = self.output.current_scale().fractional_scale();
         let part = part.to_f64().to_physical(scale).to_i32_round();
-        all.intersection(part).filter(|r| !r.is_empty())
+        // Asked for as it is seen, copied as it lies in memory
+        let turn = self.output.current_transform();
+        let seen = turn.transform_size(all.size);
+        let part = part.intersection(Rectangle::from_size(seen))?;
+        let part = turn.invert().transform_rect_in(part, &seen);
+        (!part.is_empty()).then_some(part)
     }
 }
 

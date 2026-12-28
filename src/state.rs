@@ -103,6 +103,8 @@ pub struct State {
     pub node: Option<u64>,
     /// Something to be seen changed since the last picture.
     pub dirty: bool,
+    /// The screen is off.
+    pub asleep: bool,
 
     pub seat: Seat<Self>,
     pub protocols: Protocols,
@@ -163,10 +165,10 @@ impl State {
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
         let look = Look::load();
         let keys = XkbConfig {
-            layout: &look.keyboard,
+            layout: &look.keyboard.layout,
             ..XkbConfig::default()
         };
-        seat.add_keyboard(keys, 400, 30)?;
+        seat.add_keyboard(keys, look.keyboard.delay, look.keyboard.rate)?;
         seat.add_pointer();
 
         let primary = PrimarySelectionState::new::<Self>(&dh);
@@ -232,11 +234,13 @@ impl State {
             capture,
             node,
             dirty: true,
+            asleep: false,
             seat,
             protocols,
         };
         state.desk.set_gap(state.look.gap);
         state.screen_changed();
+        state.use_kept_screen();
         crate::look::follow(&event_loop.handle());
         Ok(state)
     }
@@ -259,13 +263,34 @@ impl State {
         }
     }
 
-    /// The user chose another look in the settings.
+    /// The user changed something in the settings.
     pub fn set_look(&mut self, look: Look) {
-        self.look = look;
+        let before = std::mem::replace(&mut self.look, look);
+        if before.keyboard != self.look.keyboard {
+            self.set_keyboard();
+        }
+        if before.outputs != self.look.outputs {
+            self.use_kept_screen();
+        }
         self.hud.forget();
         self.drawn_cursor = None;
         self.desk.set_gap(self.look.gap);
         self.arrange();
+    }
+
+    fn set_keyboard(&mut self) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let chosen = self.look.keyboard.clone();
+        let keys = XkbConfig {
+            layout: &chosen.layout,
+            ..XkbConfig::default()
+        };
+        if let Err(error) = keyboard.set_xkb_config(self, keys) {
+            tracing::warn!("no keyboard layout {}: {error}", chosen.layout);
+        }
+        keyboard.change_repeat_info(chosen.rate, chosen.delay);
     }
 
     /// Start a program on this desktop.
@@ -276,6 +301,8 @@ impl State {
             .args(words)
             .env("WAYLAND_DISPLAY", &self.socket)
             .env("NIRI_SOCKET", self.ipc.path())
+            .env("XCURSOR_THEME", &self.look.cursor.theme)
+            .env("XCURSOR_SIZE", self.look.cursor.size.to_string())
             .env_remove("DISPLAY")
             .env_remove("XDG_ACTIVATION_TOKEN")
             .spawn();

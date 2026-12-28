@@ -34,7 +34,11 @@ unsere nicht dazu.
 - `windows.rs`, `handlers.rs`: bringt die Programme dorthin, wo `desk` sie haben will.
 - `input.rs`, `hud.rs`, `scene.rs`: Eingabe, Knopfleiste, Bild.
 - `look.rs`, `paint.rs`: Farben, Form und Knöpfe aus denselben Quellen wie Leiste und Programme (`niwoe-tokens`,
-  `niwoe-ui`, `niwoe-scene`); folgt den Einstellungen sofort.
+  `niwoe-ui`, `niwoe-scene`), dazu Tastatur und Mauszeiger; folgt den Einstellungen sofort. Ist die Datei gerade
+  kaputt, bleibt alles, wie es war.
+- `screen.rs`: Skalierung, Drehung und „aus“. Die Einstellungsseite probiert Änderungen über `ipc.rs`; was man behält,
+  steht in der Einstellungsdatei und gilt beim nächsten Start wieder. Aus ist der Bildschirm bis zur nächsten Eingabe,
+  Programme zeichnen so lange nicht.
 - `glass.rs`, `shaders/`: Glas. Zeigt unscharf, was wirklich dahinter liegt, auch andere Fenster. Welche Fläche Glas
   ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
 - `layers.rs`: Leiste, Startmenü, Hintergrundbild und Meldungen der Shell.
@@ -63,8 +67,7 @@ Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als
 
 ## Bis er niri ablöst
 
-1. Eigene Sitzung: Bildschirme, Grafikkarte, Maus und Tastatur direkt; mehrere Bildschirme.
-2. Was der Shell noch fehlt: Bildschirm nach einer Weile ausschalten. Einstellungen, die sie für niri schreibt
-   (Maus, Tastatur, Bildschirme), wirken hier noch nicht.
-3. X11-Programme, Eingabemethoden, Spiele (Mauszeiger festhalten).
-4. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.
+1. Eigene Sitzung: Bildschirme, Grafikkarte, Maus und Tastatur direkt; mehrere Bildschirme. Erst dort wirken
+   Zeigertempo, Touchpad, Auflösung und Anordnung, weil im Fenster der Desktop außen darüber bestimmt.
+2. X11-Programme, Eingabemethoden, Spiele (Mauszeiger festhalten).
+3. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.

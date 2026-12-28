@@ -1,8 +1,9 @@
 //! The look the user chose in the settings of NIWOE: colours, and whether
-//! things are square ("Kompakt") or round ("Schwebend"). Measures and
+//! things are square ("Kompakt") or round ("Schwebend"), and what else the
+//! settings say about keyboard, pointer and screens. Measures and
 //! drawing come from the crates all NIWOE programs share.
 
-use niwoe_config::{CursorConfig, NiwoeConfig};
+use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
 use niwoe_tokens::{Color, Palette, Spacing, Taskbar, corners};
@@ -14,13 +15,29 @@ use crate::state::State;
 /// Where a held window would go, over what lies there.
 const PLACE_ALPHA: u8 = 61;
 
+/// What the settings page shows as long as nothing is chosen.
+const REPEAT_DELAY: u32 = 600;
+const REPEAT_RATE: u32 = 25;
+
+/// How the keyboard is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keyboard {
+    /// A name of xkb, empty for the system's.
+    pub layout: String,
+    /// Milliseconds before a held key repeats.
+    pub delay: i32,
+    /// Repeats a second.
+    pub rate: i32,
+}
+
 pub struct Look {
     pub palette: Palette,
     /// Between windows side by side.
     pub gap: f64,
     pub cursor: CursorConfig,
-    /// A name of xkb, empty for the system's.
-    pub keyboard: String,
+    pub keyboard: Keyboard,
+    /// The screens as the user set them.
+    pub outputs: Vec<OutputEntry>,
 }
 
 /// As the renderer takes it: red first, premultiplied.
@@ -32,7 +49,22 @@ pub fn premultiplied(color: Color) -> [f32; 4] {
 
 impl Look {
     pub fn load() -> Self {
-        let config = NiwoeConfig::load();
+        Self::new(NiwoeConfig::load())
+    }
+
+    /// What the settings say now, unless they cannot be read.
+    fn read_again() -> Option<Self> {
+        let mut config = NiwoeConfig::default();
+        match config.reload() {
+            Ok(()) => Some(Self::new(config)),
+            Err(error) => {
+                tracing::warn!("the settings stay as they were: {error}");
+                None
+            }
+        }
+    }
+
+    fn new(config: NiwoeConfig) -> Self {
         let general = &config.general;
         let square = general.layout.is_compact();
         corners::set_square(square);
@@ -42,11 +74,17 @@ impl Look {
         } else {
             Spacing::DEFAULT.sm
         };
+        let input = config.input;
         Self {
             palette: style.palette,
             gap: gap.into(),
             cursor: config.cursor.clone().unwrap_or_default(),
-            keyboard: keyboard_layout().unwrap_or_default(),
+            keyboard: Keyboard {
+                delay: input.repeat_delay.unwrap_or(REPEAT_DELAY).min(5_000) as i32,
+                rate: input.repeat_rate.unwrap_or(REPEAT_RATE).min(200) as i32,
+                layout: known_layout(input.keyboard_layout).unwrap_or_default(),
+            },
+            outputs: config.outputs,
         }
     }
 
@@ -84,8 +122,8 @@ pub fn follow(events: &LoopHandle<'static, State>) {
         inotify::each(std::os::fd::AsFd::as_fd(&**fd), |event| {
             changed |= event.config
         });
-        if changed {
-            state.set_look(Look::load());
+        if changed && let Some(look) = Look::read_again() {
+            state.set_look(look);
         }
         Ok(PostAction::Continue)
     });
@@ -95,14 +133,9 @@ pub fn follow(events: &LoopHandle<'static, State>) {
 }
 
 /// The layout chosen in the settings.
-fn keyboard_layout() -> Option<String> {
-    let path = niwoe_config::config_directory().join("config.toml");
-    let text = std::fs::read_to_string(path).ok()?;
-    let line = text
-        .lines()
-        .find_map(|l| l.strip_prefix("keyboard_layout"))?;
-    let name = line.split('"').nth(1)?;
+fn known_layout(name: Option<String>) -> Option<String> {
+    let name = name.filter(|name| !name.is_empty())?;
     // Without a layout of that name there would be no keyboard at all
-    let known = std::path::Path::new("/usr/share/X11/xkb/symbols").join(name);
-    (!name.is_empty() && known.is_file()).then(|| name.to_owned())
+    let known = std::path::Path::new("/usr/share/X11/xkb/symbols").join(&name);
+    known.is_file().then_some(name)
 }

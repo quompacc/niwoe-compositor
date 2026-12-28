@@ -36,12 +36,12 @@ impl Asked {
         self.session.alive() && !self.frame.has_failed()
     }
 
-    pub fn answer(self, size: Size<i32, Physical>, time: Option<Duration>) {
+    pub fn answer(self, size: Size<i32, Physical>, turn: Transform, time: Option<Duration>) {
         let Some(time) = time else {
             return self.frame.fail(CaptureFailureReason::BufferConstraints);
         };
         let all = Rectangle::from_size((size.w, size.h).into());
-        self.frame.success(Transform::Normal, vec![all], time);
+        self.frame.success(turn, vec![all], time);
     }
 }
 

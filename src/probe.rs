@@ -3,7 +3,7 @@
 //!
 //! One command per line: `spawn PROGRAM`, `wait MS`, `move X Y`,
 //! `press`/`release` (`right`), `super on|off`, `key CODE`, `shot FILE`,
-//! `list`. Coordinates are logical pixels, codes those of the kernel.
+//! `list`. Coordinates are logical pixels of the unturned screen, codes those of the kernel.
 
 use std::time::{Duration, Instant};
 
@@ -75,13 +75,17 @@ pub fn run(script: &str) -> Fallible {
 
 fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
     let now = InputTime::now();
+    if matches!(word, "move" | "press" | "release" | "super" | "key") {
+        state.touched();
+    }
     let button = if rest == "right" { RIGHT } else { LEFT };
     match word {
         "wait" => {}
         "spawn" => state.spawn(rest),
         "move" => {
             let (x, y) = rest.split_once(' ').ok_or("move X Y")?;
-            state.pointer_to((x.parse()?, y.parse()?).into(), now);
+            let at = (x.parse()?, y.parse()?).into();
+            state.pointer_to(state.turned(at), now);
         }
         "press" => state.button(button, ButtonState::Pressed, now),
         "release" => state.button(button, ButtonState::Released, now),
@@ -115,7 +119,7 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
 fn draw(state: &mut State, file: Option<&str>) -> Fallible {
     let pieces = state.pieces();
     let mut damage = OutputDamageTracker::from_output(&state.output);
-    let ground = state.look.ground();
+    let ground = state.ground();
     let renderer = state.screen.renderer();
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, SIZE.into())?;
     let mut target = renderer.bind(&mut texture)?;

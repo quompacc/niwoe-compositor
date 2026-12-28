@@ -73,15 +73,14 @@ impl State {
     }
 
     pub fn input<I: InputBackend>(&mut self, event: InputEvent<I>) {
-        self.protocols.idle.notify_activity(&self.seat);
+        self.touched();
         match event {
             InputEvent::Keyboard { event } => {
                 self.key(event.key_code(), event.state(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let screen = self.desk.screen();
-                let size = (screen.w as i32, screen.h as i32).into();
-                self.pointer_to(event.position_transformed(size), event.time());
+                let at = event.position_transformed(self.unturned());
+                self.pointer_to(self.turned(at), event.time());
             }
             InputEvent::PointerButton { event } => {
                 self.button(event.button_code(), event.state(), event.time());
