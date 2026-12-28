@@ -43,6 +43,8 @@ cp "$schemas/org.gnome.desktop.enums.xml" "$eigen/schemas/" &&
 neu="$PWD/../niwoe-shell-leiste/target/fest/release"
 if [ -x "$neu/niwoe-shell" ]; then
     PATH="$neu:$PATH"
+    # Its player reads its controls from a file of its own.
+    export NIWOE_PLAYER_LUA="$(realpath "$neu/../../../system/player/niwoe.lua")"
     # Name und Symbol der Einstellungen und des Stores, solange die installierte Leiste sie nicht hat.
     mkdir -p "$heim/.local/share/applications"
     cp "$neu"/../../../system/shell/*.desktop "$heim/.local/share/applications/"
