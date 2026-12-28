@@ -17,6 +17,15 @@ Jeder Benutzer hat seine eigene Wahl. Beenden mit `Super+Umschalt+E`. Protokoll:
 
 X11-Programme laufen über `xwayland-satellite`, das erst mit dem ersten solchen Programm startet.
 
+## Bauen
+
+Er nutzt die Bausteine der Leiste aus [niwoe-shell](https://github.com/quompacc/niwoe-shell). Das Repo muss daneben
+liegen, im Ordner `niwoe-shell-leiste`:
+
+    git clone https://github.com/quompacc/niwoe-shell niwoe-shell-leiste
+    git clone https://github.com/quompacc/niwoe-compositor
+    cd niwoe-compositor && cargo build --release
+
 ## Im Fenster
 
     ./probieren.sh [Programm …]
@@ -98,7 +107,7 @@ Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als
 
 ## Bis er niri ablöst
 
-1. Eigene Sitzung auf echter Hardware (NVIDIA) prüfen, dann als Paket mit Auswahl bei der Anmeldung. Bildschirm
+1. Eigene Sitzung auf echter Hardware (NVIDIA) prüfen, dann in den Installer. Bildschirm
    spiegeln; mehrere Grafikkarten; variable Bildrate.
 2. Eingabemethoden.
 3. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.
