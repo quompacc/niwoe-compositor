@@ -1,0 +1,197 @@
+//! Brings the windows of the programs to where the desk wants them.
+
+use smithay::desktop::{PopupManager, Window};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as Xdg;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{IsAlive, SERIAL_COUNTER, Size};
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData};
+
+use crate::desk::{Edges, Id, Mode};
+use crate::state::{Held, State};
+
+pub struct Known {
+    pub window: Window,
+    /// The program has shown something and has a place on the desk.
+    pub placed: bool,
+    /// The edges pulled last. The opposite ones stay where they are while
+    /// the program is still drawing its new size.
+    pub pulled: Edges,
+}
+
+impl Known {
+    pub fn toplevel(&self) -> &ToplevelSurface {
+        // Only Wayland windows are ever added
+        self.window.toplevel().expect("a Wayland window")
+    }
+}
+
+impl State {
+    pub fn id_of(&self, surface: &WlSurface) -> Option<Id> {
+        let mut all = self.windows.iter();
+        all.find(|(_, k)| k.toplevel().wl_surface() == surface)
+            .map(|(id, _)| *id)
+    }
+
+    pub fn add(&mut self, surface: ToplevelSurface) {
+        self.last_id += 1;
+        let known = Known {
+            window: Window::new_wayland_window(surface),
+            placed: false,
+            pulled: Edges::default(),
+        };
+        self.windows.insert(self.last_id, known);
+    }
+
+    pub fn remove(&mut self, id: Id) {
+        if let Some(known) = self.windows.remove(&id) {
+            self.space.unmap_elem(&known.window);
+        }
+        let holds = match &self.held {
+            Some(Held::Window(held)) => held.id == id,
+            Some(Held::Edge(held)) => held.id == id,
+            None => false,
+        };
+        if holds {
+            self.held = None;
+        }
+        self.desk.close(id);
+        self.arrange();
+    }
+
+    /// The program drew something new.
+    pub fn committed(&mut self, id: Id) {
+        let Some(known) = self.windows.get(&id) else {
+            return;
+        };
+        let top = known.toplevel().clone();
+        known.window.on_commit();
+        let configured = with_states(top.wl_surface(), |states| {
+            let data = states.data_map.get::<XdgToplevelSurfaceData>();
+            data.and_then(|d| d.lock().ok().map(|d| d.initial_configure_sent))
+        });
+        if configured == Some(false) {
+            // It chooses its own size, but not more than there is room for
+            let screen = self.desk.screen();
+            top.with_pending_state(|state| {
+                state.bounds = Some(Size::from((screen.w as i32, screen.h as i32)));
+            });
+            top.send_configure();
+            return;
+        }
+        let size = known.window.geometry().size;
+        if size.w <= 0 || size.h <= 0 {
+            return;
+        }
+        let taken = (f64::from(size.w), f64::from(size.h));
+        let least = with_states(top.wl_surface(), |states| {
+            let mut cached = states.cached_state.get::<SurfaceCachedState>();
+            cached.current().min_size
+        });
+        if !known.placed {
+            let parent = top.parent().and_then(|p| self.id_of(&p));
+            self.desk.open(id, taken, parent);
+            if let Some(known) = self.windows.get_mut(&id) {
+                known.placed = true;
+            }
+        } else if self.held.is_none() {
+            // Only an answer to the size it has now counts, not a late
+            // picture in an old one
+            let answered = top.with_committed_state(|state| state.and_then(|s| s.size));
+            let asked = top.with_pending_state(|state| state.size);
+            if answered == asked && asked.is_some_and(|a| a != size) {
+                self.desk.took(id, taken);
+            }
+        }
+        self.desk.set_least(id, (least.w.into(), least.h.into()));
+        self.arrange();
+    }
+
+    /// Give every window the place, size and state it has on the desk.
+    pub fn arrange(&mut self) {
+        self.dirty = true;
+        let focus = self.desk.focus();
+        let held = matches!(self.held, Some(Held::Edge(_)));
+        let shown: Vec<_> = self
+            .desk
+            .shown()
+            .map(|w| (w.id, w.mode, self.desk.rect(w)))
+            .collect();
+        for (id, known) in &self.windows {
+            if !shown.iter().any(|(s, ..)| s == id) {
+                self.space.unmap_elem(&known.window);
+            }
+        }
+        for (id, mode, rect) in shown {
+            let Some(known) = self.windows.get(&id) else {
+                continue;
+            };
+            let size = Size::from((rect.w as i32, rect.h as i32));
+            let top = known.toplevel();
+            top.with_pending_state(|state| {
+                state.size = Some(size);
+                let mut set = |what, on| {
+                    if on {
+                        state.states.set(what);
+                    } else {
+                        state.states.unset(what);
+                    }
+                };
+                set(Xdg::Activated, focus == Some(id));
+                set(Xdg::Maximized, mode == Mode::Filled);
+                set(Xdg::Fullscreen, mode == Mode::Fullscreen);
+                set(Xdg::Resizing, held && focus == Some(id));
+                // Keeps programs from drawing shadows of their own and from
+                // rounding their size
+                for side in [
+                    Xdg::TiledLeft,
+                    Xdg::TiledRight,
+                    Xdg::TiledTop,
+                    Xdg::TiledBottom,
+                ] {
+                    set(side, true);
+                }
+            });
+            top.send_pending_configure();
+            // While it still draws the old size the far edge stays put
+            let now = known.window.geometry().size.to_f64();
+            let x = if known.pulled.left {
+                rect.right() - now.w
+            } else {
+                rect.x
+            };
+            let y = if known.pulled.top {
+                rect.bottom() - now.h
+            } else {
+                rect.y
+            };
+            let at = (x.round() as i32, y.round() as i32);
+            self.space.map_element(known.window.clone(), at, false);
+        }
+        self.focus_keyboard();
+    }
+
+    /// The keys go to the active window.
+    fn focus_keyboard(&mut self) {
+        let window = self.desk.focus().and_then(|id| self.windows.get(&id));
+        let surface = window.map(|k| k.toplevel().wl_surface().clone());
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        if keyboard.current_focus() != surface {
+            keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    /// Close every open menu.
+    pub fn dismiss_popups(&mut self) {
+        for known in self.windows.values() {
+            let root = known.toplevel().wl_surface();
+            if root.alive() {
+                for (popup, _) in PopupManager::popups_for_surface(root) {
+                    let _ = PopupManager::dismiss_popup(root, &popup);
+                }
+            }
+        }
+    }
+}

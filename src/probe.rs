@@ -1,0 +1,135 @@
+//! Runs without any screen and follows a script: for tests with real
+//! programs that touch neither the desktop nor its input.
+//!
+//! One command per line: `spawn PROGRAM`, `wait MS`, `move X Y`,
+//! `press`/`release` (`right`), `super on|off`, `key CODE`, `shot FILE`,
+//! `list`. Coordinates are logical pixels, codes those of the kernel.
+
+use std::time::{Duration, Instant};
+
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
+use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
+use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
+use smithay::output::{Mode, Scale};
+use smithay::reexports::calloop::EventLoop;
+use smithay::utils::{Rectangle, Transform};
+
+use crate::input::{LEFT, RIGHT};
+use crate::state::{Screen, State};
+use crate::theme;
+
+type Fallible<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const SIZE: (i32, i32) = (1600, 900);
+const SUPER: u32 = 125;
+
+fn renderer() -> Fallible<GlesRenderer> {
+    let device = EGLDevice::enumerate()?.next().ok_or("no graphics device")?;
+    // SAFETY: display and context are used on this thread only
+    unsafe {
+        let display = EGLDisplay::new(device)?;
+        Ok(GlesRenderer::new(EGLContext::new(&display)?)?)
+    }
+}
+
+pub fn run(script: &str) -> Fallible {
+    let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
+    let output = crate::nested::output("probe");
+    let mode = Mode {
+        size: SIZE.into(),
+        refresh: 60_000,
+    };
+    let scale = Some(Scale::Integer(1));
+    output.change_current_state(
+        Some(mode),
+        Some(Transform::Normal),
+        scale,
+        Some((0, 0).into()),
+    );
+    let mut state = State::new(&event_loop, Screen::Hidden(Box::new(renderer()?)), output)?;
+    let text = std::fs::read_to_string(script)?;
+    for line in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        step(&mut state, word, rest)?;
+        let wait = if word == "wait" { rest.parse()? } else { 20 };
+        let end = Instant::now() + Duration::from_millis(wait);
+        while Instant::now() < end {
+            event_loop.dispatch(Some(Duration::from_millis(5)), &mut state)?;
+            if state.dirty {
+                draw(&mut state, None)?;
+            }
+            state.tidy();
+        }
+    }
+    for known in state.windows.values() {
+        known.toplevel().send_close();
+    }
+    state.tidy();
+    Ok(())
+}
+
+fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
+    let now = InputTime::now();
+    let button = if rest == "right" { RIGHT } else { LEFT };
+    match word {
+        "wait" => {}
+        "spawn" => state.spawn(rest),
+        "move" => {
+            let (x, y) = rest.split_once(' ').ok_or("move X Y")?;
+            state.pointer_to((x.parse()?, y.parse()?).into(), now);
+        }
+        "press" => state.button(button, ButtonState::Pressed, now),
+        "release" => state.button(button, ButtonState::Released, now),
+        "super" if rest == "on" => state.key((SUPER + 8).into(), KeyState::Pressed, now),
+        "super" => state.key((SUPER + 8).into(), KeyState::Released, now),
+        "key" => {
+            let code: u32 = rest.parse()?;
+            state.key((code + 8).into(), KeyState::Pressed, now);
+            state.key((code + 8).into(), KeyState::Released, now);
+        }
+        "shot" => draw(state, Some(rest))?,
+        "list" => {
+            for win in state.desk.shown() {
+                let r = state.desk.rect(win);
+                let known = state.windows.get(&win.id);
+                let real = known.map(|k| k.window.geometry().size);
+                let real = real.map_or((0, 0), |s| (s.w, s.h));
+                println!("{rest} {} {:?} {:?} drawn {real:?}", win.id, win.mode, r);
+            }
+        }
+        other => return Err(format!("unknown command {other}").into()),
+    }
+    Ok(())
+}
+
+fn draw(state: &mut State, file: Option<&str>) -> Fallible {
+    let pieces = state.pieces();
+    let mut damage = OutputDamageTracker::from_output(&state.output);
+    let renderer = state.screen.renderer();
+    let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, SIZE.into())?;
+    let mut target = renderer.bind(&mut texture)?;
+    damage.render_output(renderer, &mut target, 0, &pieces, theme::GROUND)?;
+    if let Some(file) = file {
+        let all = Rectangle::from_size(SIZE.into());
+        let copy = renderer.copy_framebuffer(&target, all, Fourcc::Abgr8888)?;
+        let bytes = renderer.map_texture(&copy)?;
+        let mut out = format!("P6 {} {} 255\n", SIZE.0, SIZE.1).into_bytes();
+        out.extend(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2]]),
+        );
+        std::fs::write(file, out)?;
+    }
+    drop(target);
+    state.shown();
+    Ok(())
+}

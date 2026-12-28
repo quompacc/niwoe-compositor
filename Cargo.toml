@@ -1,0 +1,20 @@
+[package]
+name = "niwoe-compositor"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+# The building blocks of a Wayland compositor: protocols, rendering, input.
+# Pinned to the revision niri uses as well, so it is widely tried.
+smithay = { git = "https://github.com/Smithay/smithay.git", rev = "907cdaa774f9d7d62a2767a4de98bd4c6780df12", default-features = false, features = [
+    "backend_winit",
+    "wayland_frontend",
+    "desktop",
+] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev]
+opt-level = 1
