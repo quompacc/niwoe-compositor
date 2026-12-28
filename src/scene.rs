@@ -11,11 +11,14 @@ use smithay::backend::renderer::element::{
     AsRenderElements, Id as ElementId, Kind, render_elements,
 };
 use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::utils::{IsAlive, Rectangle, Scale};
 use smithay::wayland::compositor::with_states;
 
-use crate::desk::{Mode, Rect, drop_at};
+use smithay::wayland::shell::wlr_layer::Layer;
+
+use crate::desk::{Mode, Rect, Win, drop_at};
 use crate::hud::{bar_rect, chips_rect};
 use crate::state::{Held, State};
 
@@ -54,6 +57,13 @@ impl State {
         let scale = self.output.current_scale().fractional_scale();
         let mut out = Vec::new();
         self.pointer_piece(scale, &mut out);
+        let full = |w: &Win| w.mode == Mode::Fullscreen;
+        let full = self.desk.shown().next_back().is_some_and(full);
+        self.layer_pieces(Layer::Overlay, scale, &mut out);
+        // Films and games lie over the bar
+        if !full {
+            self.layer_pieces(Layer::Top, scale, &mut out);
+        }
         let renderer = self.screen.renderer();
 
         if let Some(rect) = chips_rect(&self.desk) {
@@ -107,6 +117,11 @@ impl State {
                 out.push(flat(&place, scale, self.look.place()));
             }
         }
+        if full {
+            self.layer_pieces(Layer::Top, scale, &mut out);
+        }
+        self.layer_pieces(Layer::Bottom, scale, &mut out);
+        self.layer_pieces(Layer::Background, scale, &mut out);
         out
     }
 
@@ -149,6 +164,12 @@ impl State {
                 Some(output.clone())
             });
         }
+        for layer in layer_map_for_output(output).layers() {
+            let time = self.started.elapsed();
+            layer.send_frame(output, time, Some(Duration::ZERO), |_, _| {
+                Some(output.clone())
+            });
+        }
         if let CursorImageStatus::Surface(surface) = &self.cursor {
             smithay::desktop::utils::send_frames_surface_tree(
                 surface,
@@ -165,6 +186,7 @@ impl State {
     pub fn tidy(&mut self) {
         self.space.refresh();
         self.popups.cleanup();
+        self.tell();
         let _ = self.display.flush_clients();
     }
 }

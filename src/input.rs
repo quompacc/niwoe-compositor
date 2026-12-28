@@ -111,6 +111,7 @@ impl State {
     }
 
     fn run(&mut self, command: Command) {
+        self.on_layer = None;
         let desk = &mut self.desk;
         match (command, desk.focus()) {
             (Command::GoTo(space), _) if space < SPACES => desk.go_to(space),
@@ -131,7 +132,7 @@ impl State {
     }
 
     /// Ask a program to close its window. It may first ask the user.
-    fn close(&mut self, id: Id) {
+    pub fn close(&mut self, id: Id) {
         if let Some(known) = self.windows.get(&id) {
             known.toplevel().send_close();
         }
@@ -157,9 +158,10 @@ impl State {
         // Buttons and edges belong to the compositor, not to the program
         let target = self.target(at);
         let focus = match target {
-            Some(Target::Window(_)) if self.held.is_none() => self.surface_at(at),
-            _ if self.held.is_none() => self.popup_at(at),
-            _ => None,
+            _ if self.held.is_some() => None,
+            Some(Target::Window(_)) => self.surface_at(at),
+            Some(_) => self.popup_at(at),
+            None => self.popup_at(at).or_else(|| self.layer_at(at)),
         };
         if focus.is_none() && !pointer.is_grabbed() {
             self.cursor = CursorImageStatus::Named(self.own_cursor(target));
@@ -176,8 +178,8 @@ impl State {
     }
 
     fn target(&mut self, at: Point<f64, Logical>) -> Option<Target> {
-        if self.held.is_some() {
-            self.hud.over = None;
+        if self.held.is_some() || self.front_layer_at(at).is_some() {
+            self.hud.leave();
             return None;
         }
         let windows = &self.windows;
@@ -216,7 +218,7 @@ impl State {
         } else if state == ButtonState::Released && self.hud.pressed.is_some() {
             self.button_released(at);
         } else if state == ButtonState::Pressed && !pointer.is_grabbed() {
-            let menu = self.popup_at(at).is_some();
+            let menu = self.popup_at(at).is_some() || self.layer_menu_at(at);
             if !menu {
                 self.dismiss_popups();
                 if self.pressed(button, at) {
@@ -241,8 +243,11 @@ impl State {
             Target::Button(id, _) | Target::Edge(id, _) => id,
             Target::Bar(id) | Target::Chip(id) | Target::Window(id) => id,
         }) else {
-            return true;
+            // The bar, the wallpaper, or nothing at all
+            self.layer_pressed(at);
+            return false;
         };
+        self.on_layer = None;
         self.desk.raise(id);
         let serial = SERIAL_COUNTER.next_serial();
         let keys = self.seat.get_keyboard().map(|k| k.modifier_state());

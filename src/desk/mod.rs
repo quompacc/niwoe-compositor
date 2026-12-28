@@ -40,6 +40,8 @@ pub struct Win {
     pub mode: Mode,
     pub minimized: bool,
     space: usize,
+    /// The workspace it was on before.
+    before: usize,
     /// Smallest size its program allows.
     least: (f64, f64),
     /// Its part of the width when the workspace is arranged.
@@ -68,9 +70,16 @@ pub struct Desk {
     /// From the lowest to the topmost.
     windows: Vec<Win>,
     spaces: [Space; SPACES],
+    names: [Option<String>; SPACES],
     current: usize,
     focus: Option<Id>,
     opened: u64,
+}
+
+impl Win {
+    pub fn space(&self) -> usize {
+        self.space
+    }
 }
 
 impl Desk {
@@ -85,6 +94,7 @@ impl Desk {
             gap: 8.0,
             windows: Vec::new(),
             spaces: [space; SPACES],
+            names: Default::default(),
             current: 0,
             focus: None,
             opened: 0,
@@ -179,6 +189,7 @@ impl Desk {
             mode: Mode::Free,
             minimized: false,
             space: parent.as_ref().map_or(self.current, |p| p.space),
+            before: self.current,
             least: SMALLEST,
             weight: 1.0,
             turn: self.opened,
@@ -250,9 +261,45 @@ impl Desk {
         if space < SPACES
             && let Some(win) = self.get_mut(id)
         {
-            win.space = space;
+            (win.before, win.space) = (win.space, space);
+            win.minimized = false;
             self.focus_top();
         }
+    }
+
+    /// The workspace the user is on.
+    pub fn current(&self) -> usize {
+        self.current
+    }
+
+    pub fn name(&self, space: usize) -> Option<&String> {
+        self.names.get(space)?.as_ref()
+    }
+
+    pub fn set_name(&mut self, space: usize, name: Option<String>) {
+        if let Some(slot) = self.names.get_mut(space) {
+            *slot = name;
+        }
+    }
+
+    /// The workspaces in use and an empty one after them.
+    pub fn used(&self) -> usize {
+        let last = self.windows.iter().map(|w| w.space);
+        let named = (0..SPACES).filter(|s| self.names[*s].is_some());
+        let last = last.chain(named).chain([self.current]).max();
+        (last.unwrap_or(0) + 2).min(SPACES)
+    }
+
+    pub fn windows(&self) -> &[Win] {
+        &self.windows
+    }
+
+    /// Windows sent to a workspace were meant to be put out of sight.
+    pub fn minimize_all_on(&mut self, space: usize) {
+        for win in self.windows.iter_mut().filter(|w| w.space == space) {
+            (win.space, win.minimized) = (win.before, true);
+        }
+        self.focus_top();
     }
 
     // ---- Places --------------------------------------------------------------

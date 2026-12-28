@@ -1,12 +1,29 @@
 #!/bin/sh
-# Öffnet das Probefenster mit einem Terminal und einem Firefox mit eigenem, leerem Profil.
+# Öffnet das Probefenster: der eigene Kompositor mit der NIWOE-Leiste. Ist nebenan eine neuere gebaut
+# (niwoe-shell-leiste/target/fest), nimmt er die, sonst die installierte.
+#
+# Die Leiste darin ist eine zweite. Damit sie der echten nichts wegnimmt, hat die Probe ein eigenes
+# Heimverzeichnis und einen eigenen Sitzungsbus. Den Systembus erreicht sie nicht: Netzwerk,
+# Bluetooth und Ausschalten wirken in der Probe also nicht. Neu anfangen: den Ordner $eigen löschen.
 cd "$(dirname "$0")" || exit 1
 eigen="${XDG_CACHE_HOME:-$HOME/.cache}/niwoe-compositor"
-mkdir -p "$eigen/firefox" "$eigen/schemas"
+heim="$eigen/heim"
+lauf="${XDG_RUNTIME_DIR:?}/niwoe-probe"
+mkdir -p "$heim/.config/niwoe" "$eigen/schemas" "$eigen/leer" "$lauf"
+chmod 700 "$lauf"
 [ -x target/fest/release/niwoe-compositor ] || cargo build --release --target-dir target/fest || exit 1
 
+# Beim ersten Mal Darstellung und Farben wie auf dem Rechner; danach merkt sich die Probe ihre eigenen.
+if [ ! -e "$heim/.config/niwoe/config.toml" ]; then
+    {
+        echo '[general]'
+        grep -E '^(layout|theme) = ' "${XDG_CONFIG_HOME:-$HOME/.config}/niwoe/config.toml"
+        printf '\n[input]\n'
+        grep -E '^keyboard_layout = ' "${XDG_CONFIG_HOME:-$HOME/.config}/niwoe/config.toml"
+    } >"$heim/.config/niwoe/config.toml"
+fi
+
 # Firefox zeigt nur die Fensterknöpfe, die GTK vorgibt, und das ist sonst allein das Schließen.
-# Die Vorgabe gilt nur für dieses Probefenster, die Einstellungen des Nutzers bleiben unberührt.
 schemas=/usr/share/glib-2.0/schemas
 cp "$schemas/org.gnome.desktop.enums.xml" "$eigen/schemas/" &&
     sed "s/'appmenu:close'/'appmenu:minimize,maximize,close'/" \
@@ -14,5 +31,13 @@ cp "$schemas/org.gnome.desktop.enums.xml" "$eigen/schemas/" &&
         >"$eigen/schemas/org.gnome.desktop.wm.preferences.gschema.xml" &&
     glib-compile-schemas "$eigen/schemas"
 
-exec target/fest/release/niwoe-compositor kitty \
-    "env -u GTK_USE_PORTAL GSETTINGS_SCHEMA_DIR=$eigen/schemas firefox --new-instance --profile $eigen/firefox about:blank"
+neu="$PWD/../niwoe-shell-leiste/target/fest/release"
+[ -x "$neu/niwoe-shell" ] && PATH="$neu:$PATH"
+
+exec env -u NIRI_SOCKET -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u GTK_USE_PORTAL \
+    -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
+    HOME="$heim" XDG_RUNTIME_DIR="$lauf" XDG_CONFIG_DIRS="$eigen/leer" \
+    WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:?}" \
+    DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nicht-erreichbar \
+    GSETTINGS_SCHEMA_DIR="$eigen/schemas" \
+    dbus-run-session target/fest/release/niwoe-compositor niwoe-shell "$@"

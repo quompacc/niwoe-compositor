@@ -1,0 +1,178 @@
+//! The surfaces of the shell: its bar, menus, notifications, wallpaper.
+//! They lie before or behind the windows, and a bar keeps room for itself.
+
+use smithay::backend::renderer::element::AsRenderElements;
+use smithay::desktop::{LayerSurface, WindowSurfaceType as Kind, layer_map_for_output};
+use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, Rectangle, Scale};
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::shell::wlr_layer::{
+    KeyboardInteractivity, Layer, LayerSurface as Surface, LayerSurfaceData, WlrLayerShellHandler,
+    WlrLayerShellState,
+};
+
+use crate::desk::Mode;
+use crate::scene::Piece;
+use crate::state::State;
+
+/// A surface and where its corner is.
+type Found = (WlSurface, Point<f64, Logical>);
+
+impl WlrLayerShellHandler for State {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.protocols.layers
+    }
+
+    fn new_layer_surface(
+        &mut self,
+        surface: Surface,
+        _: Option<WlOutput>,
+        _: Layer,
+        namespace: String,
+    ) {
+        let layer = LayerSurface::new(surface, namespace);
+        if let Err(error) = layer_map_for_output(&self.output).map_layer(&layer) {
+            tracing::warn!("a surface of the shell has no place: {error}");
+        }
+    }
+
+    fn layer_destroyed(&mut self, surface: Surface) {
+        let is_it = |l: &&LayerSurface| *l.layer_surface() == surface;
+        let mut map = layer_map_for_output(&self.output);
+        let known = map.layers().find(is_it).cloned();
+        if let Some(layer) = known {
+            map.unmap_layer(&layer);
+        }
+        drop(map);
+        if self.on_layer.as_ref().is_some_and(|l| is_it(&l)) {
+            self.on_layer = None;
+        }
+        self.screen_changed();
+    }
+}
+
+/// Whether it has shown something; before that it takes no keys.
+fn is_shown(layer: &LayerSurface) -> bool {
+    layer.bbox().size.w > 0
+}
+
+impl State {
+    /// The shell drew something new, or wants another place.
+    pub fn layer_committed(&mut self, surface: &WlSurface) {
+        let mut map = layer_map_for_output(&self.output);
+        let Some(layer) = map.layer_for_surface(surface, Kind::TOPLEVEL).cloned() else {
+            return;
+        };
+        let before = map.non_exclusive_zone();
+        map.arrange();
+        let zone = map.non_exclusive_zone();
+        drop(map);
+        let configured = with_states(surface, |states| {
+            let data = states.data_map.get::<LayerSurfaceData>();
+            data.and_then(|d| d.lock().ok().map(|d| d.initial_configure_sent))
+        });
+        if configured == Some(false) {
+            layer.layer_surface().send_configure();
+        }
+        if zone != before {
+            self.screen_changed();
+        } else {
+            self.focus_keyboard();
+        }
+    }
+
+    /// Where a surface of the shell is on the screen.
+    pub fn layer_place(&self, surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
+        let map = layer_map_for_output(&self.output);
+        map.layer_geometry(map.layer_for_surface(surface, Kind::TOPLEVEL)?)
+    }
+
+    fn has_fullscreen(&self) -> bool {
+        let top = self.desk.shown().next_back();
+        top.is_some_and(|w| w.mode == Mode::Fullscreen)
+    }
+
+    /// The topmost surface of these layers at a point.
+    fn find_layer(
+        &self,
+        layers: &[Layer],
+        at: Point<f64, Logical>,
+        kind: Kind,
+    ) -> Option<(LayerSurface, Found)> {
+        let map = layer_map_for_output(&self.output);
+        layers.iter().find_map(|layer| {
+            map.layers_on(*layer).rev().find_map(|one| {
+                let corner = map.layer_geometry(one)?.loc;
+                // Only where it takes input: much of a surface may not
+                let (surface, offset) = one.surface_under(at - corner.to_f64(), kind)?;
+                Some((one.clone(), (surface, (offset + corner).to_f64())))
+            })
+        })
+    }
+
+    fn front(&self) -> &'static [Layer] {
+        if self.has_fullscreen() {
+            &[Layer::Overlay]
+        } else {
+            &[Layer::Overlay, Layer::Top]
+        }
+    }
+
+    /// Something of the shell that lies over the windows.
+    pub fn front_layer_at(&self, at: Point<f64, Logical>) -> Option<Found> {
+        self.find_layer(self.front(), at, Kind::ALL).map(|l| l.1)
+    }
+
+    /// Anything of the shell, where no window is in between.
+    pub fn layer_at(&self, at: Point<f64, Logical>) -> Option<Found> {
+        self.front_layer_at(at).or_else(|| {
+            let back = [Layer::Bottom, Layer::Background];
+            self.find_layer(&back, at, Kind::ALL).map(|l| l.1)
+        })
+    }
+
+    pub fn layer_menu_at(&self, at: Point<f64, Logical>) -> bool {
+        self.find_layer(self.front(), at, Kind::POPUP).is_some()
+    }
+
+    /// A press on the shell gives it the keys if it wants them.
+    pub fn layer_pressed(&mut self, at: Point<f64, Logical>) {
+        let all = [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];
+        let found = self.find_layer(&all, at, Kind::ALL).map(|l| l.0);
+        let wants = |l: &LayerSurface| {
+            l.cached_state().keyboard_interactivity != KeyboardInteractivity::None
+        };
+        self.on_layer = found.filter(wants);
+        self.focus_keyboard();
+    }
+
+    /// The surface of the shell the keys go to, if any.
+    pub fn layer_focus(&self) -> Option<WlSurface> {
+        let map = layer_map_for_output(&self.output);
+        let exclusive = |l: &&LayerSurface| {
+            let wants = l.cached_state().keyboard_interactivity;
+            wants == KeyboardInteractivity::Exclusive && is_shown(l)
+        };
+        let mut front = [Layer::Overlay, Layer::Top].into_iter();
+        let first = front.find_map(|layer| map.layers_on(layer).rev().find(exclusive));
+        let clicked = self.on_layer.as_ref().filter(|l| {
+            let wants = l.cached_state().keyboard_interactivity;
+            wants != KeyboardInteractivity::None && is_shown(l)
+        });
+        first.or(clicked).map(|l| l.wl_surface().clone())
+    }
+
+    pub fn layer_pieces(&mut self, layer: Layer, scale: f64, out: &mut Vec<Piece>) {
+        let map = layer_map_for_output(&self.output);
+        let renderer = self.screen.renderer();
+        for one in map.layers_on(layer).rev() {
+            let Some(place) = map.layer_geometry(one) else {
+                continue;
+            };
+            let at = place.loc.to_physical_precise_round(scale);
+            let pieces: Vec<Piece> = one.render_elements(renderer, at, Scale::from(scale), 1.0);
+            out.extend(pieces);
+        }
+    }
+}

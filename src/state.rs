@@ -7,13 +7,13 @@ use std::time::Instant;
 use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::WinitGraphicsBackend;
-use smithay::desktop::{PopupManager, Space, Window};
+use smithay::desktop::{LayerSurface, PopupManager, Space, Window, layer_map_for_output};
 use smithay::input::keyboard::XkbConfig;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, LoopSignal, Mode, PostAction};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
@@ -22,7 +22,10 @@ use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::ext_data_control;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
+use smithay::wayland::selection::wlr_data_control;
+use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shm::ShmState;
@@ -32,6 +35,7 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::desk::{Desk, Id, Moving, Rect, Resizing};
 use crate::hud::Hud;
+use crate::ipc::Ipc;
 use crate::look::Look;
 use crate::windows::Known;
 
@@ -62,6 +66,7 @@ pub struct State {
     pub started: Instant,
     pub display: DisplayHandle,
     pub signal: LoopSignal,
+    pub events: LoopHandle<'static, Self>,
     pub socket: String,
     pub screen: Screen,
     pub output: Output,
@@ -76,6 +81,9 @@ pub struct State {
     /// they are on.
     pub space: Space<Window>,
     pub popups: PopupManager,
+    /// The surface of the shell that has the keyboard after a click on it.
+    pub on_layer: Option<LayerSurface>,
+    pub ipc: Ipc,
     pub cursor: CursorImageStatus,
     /// Something to be seen changed since the last picture.
     pub dirty: bool,
@@ -94,6 +102,10 @@ pub struct Protocols {
     pub data_device: DataDeviceState,
     pub primary: PrimarySelectionState,
     pub activation: XdgActivationState,
+    pub layers: WlrLayerShellState,
+    /// For the clipboard history of the shell.
+    pub clipboard: ext_data_control::DataControlState,
+    pub old_clipboard: wlr_data_control::DataControlState,
     // Only have to stay alive
     _decoration: XdgDecorationState,
     _output: OutputManagerState,
@@ -136,14 +148,26 @@ impl State {
         seat.add_keyboard(keys, 400, 30)?;
         seat.add_pointer();
 
+        let primary = PrimarySelectionState::new::<Self>(&dh);
         let protocols = Protocols {
+            layers: WlrLayerShellState::new::<Self>(&dh),
+            clipboard: ext_data_control::DataControlState::new::<Self, _>(
+                &dh,
+                Some(&primary),
+                |_| true,
+            ),
+            old_clipboard: wlr_data_control::DataControlState::new::<Self, _>(
+                &dh,
+                Some(&primary),
+                |_| true,
+            ),
             compositor: CompositorState::new::<Self>(&dh),
             xdg_shell: XdgShellState::new::<Self>(&dh),
             shm: ShmState::new::<Self>(&dh, vec![]),
             dmabuf,
             seat: seat_state,
             data_device: DataDeviceState::new::<Self>(&dh),
-            primary: PrimarySelectionState::new::<Self>(&dh),
+            primary,
             activation: XdgActivationState::new::<Self>(&dh),
             _decoration: XdgDecorationState::new::<Self>(&dh),
             _output: OutputManagerState::new_with_xdg_output::<Self>(&dh),
@@ -154,11 +178,14 @@ impl State {
 
         let mut space = Space::default();
         space.map_output(&output, (0, 0));
+        let socket = listen(display, event_loop)?;
+        let ipc = Ipc::listen(&socket, &event_loop.handle())?;
         let mut state = Self {
             started: Instant::now(),
             display: dh,
             signal: event_loop.get_signal(),
-            socket: listen(display, event_loop)?,
+            events: event_loop.handle(),
+            socket,
             screen,
             output,
             desk: Desk::new(1.0, 1.0),
@@ -169,6 +196,8 @@ impl State {
             last_id: 0,
             space,
             popups: PopupManager::default(),
+            on_layer: None,
+            ipc,
             cursor: CursorImageStatus::default_named(),
             dirty: true,
             seat,
@@ -180,12 +209,19 @@ impl State {
         Ok(state)
     }
 
-    /// The size or scale of the output is another one.
+    /// The size or scale of the output is another one, or the bars of the
+    /// shell take another part of it.
     pub fn screen_changed(&mut self) {
         if let Some(rect) = self.space.output_geometry(&self.output) {
             let size = rect.size.to_f64();
             let screen = Rect::new(0.0, 0.0, size.w, size.h);
-            self.desk.set_screen(screen, screen);
+            let room = {
+                let mut layers = layer_map_for_output(&self.output);
+                layers.arrange();
+                layers.non_exclusive_zone().to_f64()
+            };
+            let room = Rect::new(room.loc.x, room.loc.y, room.size.w, room.size.h);
+            self.desk.set_screen(screen, room);
             self.arrange();
         }
     }
@@ -205,6 +241,7 @@ impl State {
         let child = std::process::Command::new(program)
             .args(words)
             .env("WAYLAND_DISPLAY", &self.socket)
+            .env("NIRI_SOCKET", self.ipc.path())
             .env_remove("DISPLAY")
             .env_remove("XDG_ACTIVATION_TOKEN")
             .spawn();

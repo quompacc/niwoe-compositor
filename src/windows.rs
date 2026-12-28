@@ -1,6 +1,6 @@
 //! Brings the windows of the programs to where the desk wants them.
 
-use smithay::desktop::{PopupManager, Window};
+use smithay::desktop::{PopupManager, Window, layer_map_for_output};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as Xdg;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{IsAlive, SERIAL_COUNTER, Size};
@@ -175,10 +175,11 @@ impl State {
         self.focus_keyboard();
     }
 
-    /// The keys go to the active window.
-    fn focus_keyboard(&mut self) {
+    /// The keys go to the active window, unless the shell wants them.
+    pub fn focus_keyboard(&mut self) {
         let window = self.desk.focus().and_then(|id| self.windows.get(&id));
         let surface = window.map(|k| k.toplevel().wl_surface().clone());
+        let surface = self.layer_focus().or(surface);
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -189,12 +190,14 @@ impl State {
 
     /// Close every open menu.
     pub fn dismiss_popups(&mut self) {
-        for known in self.windows.values() {
-            let root = known.toplevel().wl_surface();
-            if root.alive() {
-                for (popup, _) in PopupManager::popups_for_surface(root) {
-                    let _ = PopupManager::dismiss_popup(root, &popup);
-                }
+        let windows = self.windows.values();
+        let mut roots: Vec<_> = windows.map(|k| k.toplevel().wl_surface().clone()).collect();
+        let layers = layer_map_for_output(&self.output);
+        roots.extend(layers.layers().map(|l| l.wl_surface().clone()));
+        drop(layers);
+        for root in roots.iter().filter(|r| r.alive()) {
+            for (popup, _) in PopupManager::popups_for_surface(root) {
+                let _ = PopupManager::dismiss_popup(root, &popup);
             }
         }
     }

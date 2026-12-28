@@ -27,6 +27,7 @@ use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
 };
+use smithay::wayland::selection::{ext_data_control, wlr_data_control};
 use smithay::wayland::selection::primary_selection::{
     PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
 };
@@ -71,6 +72,8 @@ impl CompositorHandler for State {
         }
         if let Some(id) = self.id_of(&root) {
             self.committed(id);
+        } else {
+            self.layer_committed(&root);
         }
     }
 }
@@ -183,6 +186,7 @@ impl State {
         };
         let known = self.id_of(&root).and_then(|id| self.windows.get(&id));
         let place = known.and_then(|k| self.space.element_geometry(&k.window));
+        let place = place.or_else(|| self.layer_place(&root));
         let Some(place) = place else { return };
         let screen = self.desk.screen();
         let mut room = Rectangle::from_size((screen.w as i32, screen.h as i32).into());
@@ -308,6 +312,18 @@ impl DataDeviceHandler for State {
 impl PrimarySelectionHandler for State {
     fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
         &mut self.protocols.primary
+    }
+}
+
+impl ext_data_control::DataControlHandler for State {
+    fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
+        &mut self.protocols.clipboard
+    }
+}
+
+impl wlr_data_control::DataControlHandler for State {
+    fn data_control_state(&mut self) -> &mut wlr_data_control::DataControlState {
+        &mut self.protocols.old_clipboard
     }
 }
 

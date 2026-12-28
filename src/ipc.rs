@@ -1,0 +1,398 @@
+//! Tells the shell of windows and workspaces and takes its commands, in the
+//! words of niri. So the same shell runs under both, and `niri msg` works.
+//!
+//! What differs: minimised windows are something the desk knows itself. The
+//! shell keeps them on a workspace with a certain name, so they are shown to
+//! it there.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use niri_ipc::{
+    Action, Event, KeyboardLayouts, LogicalOutput, Mode, Output, Reply, Request, Response,
+    Transform, Window, WindowLayout, Workspace, WorkspaceReferenceArg as To,
+};
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode as Readiness, PostAction};
+use smithay::reexports::wayland_server::Resource;
+use smithay::wayland::compositor::with_states;
+use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
+
+use crate::desk::{SPACES, Win};
+use crate::state::State;
+use crate::windows::Known;
+
+/// The name the shell gives the workspace of the minimised windows.
+const HIDDEN: &str = "niwoe-minimized";
+const HIDDEN_ID: u64 = 1000;
+/// Nothing the shell asks is longer.
+const LONGEST: usize = 1 << 16;
+
+pub struct Ipc {
+    path: PathBuf,
+    /// Who wants to hear of every change.
+    followers: Vec<UnixStream>,
+    /// What they heard last.
+    told: [String; 2],
+}
+
+impl Drop for Ipc {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl Ipc {
+    pub fn listen(name: &str, events: &LoopHandle<'static, State>) -> std::io::Result<Self> {
+        let folder = std::env::var_os("XDG_RUNTIME_DIR").ok_or(std::io::ErrorKind::NotFound)?;
+        let path = Path::new(&folder).join(format!("niwoe-compositor.{name}.sock"));
+        // One of a compositor that crashed; the Wayland name is ours alone
+        let _ = std::fs::remove_file(&path);
+        let socket = std::os::unix::net::UnixListener::bind(&path)?;
+        socket.set_nonblocking(true)?;
+        let source = Generic::new(socket, Interest::READ, Readiness::Level);
+        let added = events.insert_source(source, |_, socket, state| {
+            while let Ok((stream, _)) = socket.accept() {
+                state.take_in(stream);
+            }
+            Ok(PostAction::Continue)
+        });
+        added.map_err(|e| std::io::Error::other(e.error))?;
+        Ok(Self {
+            path,
+            followers: Vec::new(),
+            told: Default::default(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Whether the whole line went out. Nobody may hold up the desktop by not
+/// reading: such a connection is given up, and the shell comes back.
+fn say(stream: &mut UnixStream, line: &str) -> bool {
+    let all = format!("{line}\n");
+    stream.write_all(all.as_bytes()).is_ok()
+}
+
+fn json(value: &impl serde::Serialize) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+fn workspace_id(win: &Win) -> u64 {
+    if win.minimized {
+        HIDDEN_ID
+    } else {
+        win.space() as u64 + 1
+    }
+}
+
+impl State {
+    fn take_in(&mut self, stream: UnixStream) {
+        if stream.set_nonblocking(true).is_err() {
+            return;
+        }
+        let mut waiting = Vec::new();
+        let source = Generic::new(stream, Interest::READ, Readiness::Level);
+        let added = self.events.insert_source(source, move |_, stream, state| {
+            let mut part = [0u8; 4096];
+            // SAFETY: the stream is neither closed nor replaced
+            let stream = unsafe { stream.get_mut() };
+            match stream.read(&mut part) {
+                Ok(0) => return Ok(PostAction::Remove),
+                Ok(n) => waiting.extend_from_slice(&part[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => return Ok(PostAction::Remove),
+            }
+            while let Some(end) = waiting.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = waiting.drain(..=end).collect();
+                if !state.answer(&line, stream) {
+                    return Ok(PostAction::Remove);
+                }
+            }
+            Ok(if waiting.len() > LONGEST {
+                PostAction::Remove
+            } else {
+                PostAction::Continue
+            })
+        });
+        if let Err(error) = added {
+            tracing::warn!("a program could not ask: {error}");
+        }
+    }
+
+    /// Answer one line. Whether the connection stays.
+    fn answer(&mut self, line: &[u8], stream: &mut UnixStream) -> bool {
+        let request = match serde_json::from_slice::<Request>(line) {
+            Ok(request) => request,
+            Err(error) => return say(stream, &json(&Reply::Err(error.to_string()))),
+        };
+        let reply = match request {
+            Request::Version => Ok(Response::Version(env!("CARGO_PKG_VERSION").into())),
+            Request::Outputs => {
+                let output = self.output_told();
+                Ok(Response::Outputs(HashMap::from([(
+                    output.name.clone(),
+                    output,
+                )])))
+            }
+            Request::FocusedOutput => Ok(Response::FocusedOutput(Some(self.output_told()))),
+            Request::Workspaces => Ok(Response::Workspaces(self.workspaces_told())),
+            Request::Windows => Ok(Response::Windows(self.windows_told())),
+            Request::FocusedWindow => {
+                let mut all = self.windows_told().into_iter();
+                Ok(Response::FocusedWindow(all.find(|w| w.is_focused)))
+            }
+            Request::EventStream => return self.add_follower(stream),
+            Request::Action(action) => self.act(action).map(|()| Response::Handled),
+            other => Err(format!("not known here: {other:?}")),
+        };
+        if let Err(error) = &reply {
+            tracing::info!("refused: {error}");
+        }
+        say(stream, &json(&reply))
+    }
+
+    fn act(&mut self, action: Action) -> Result<(), String> {
+        let gone = || "no such window or workspace".to_owned();
+        match action {
+            Action::FocusWindow { id } => {
+                self.on_layer = None;
+                self.desk.raise(id);
+            }
+            Action::CloseWindow { id } => {
+                self.close(id.or(self.desk.focus()).ok_or_else(gone)?);
+            }
+            Action::MaximizeWindowToEdges { id } => {
+                let id = id.or(self.desk.focus()).ok_or_else(gone)?;
+                self.desk.toggle_fill(id);
+            }
+            Action::FullscreenWindow { id } => {
+                let id = id.or(self.desk.focus()).ok_or_else(gone)?;
+                self.desk.toggle_fullscreen(id);
+            }
+            Action::FocusWorkspace { reference } => {
+                let space = self.space_of(&reference).ok_or_else(gone)?;
+                self.on_layer = None;
+                self.desk.go_to(space);
+            }
+            Action::MoveWindowToWorkspace {
+                window_id,
+                reference,
+                focus,
+            } => {
+                let id = window_id.or(self.desk.focus()).ok_or_else(gone)?;
+                if is_hidden(&reference) {
+                    self.desk.minimize(id);
+                } else {
+                    let space = self.space_of(&reference).ok_or_else(gone)?;
+                    self.desk.send(id, space);
+                    if focus {
+                        self.desk.raise(id);
+                    }
+                }
+            }
+            Action::SetWorkspaceName { name, workspace } => {
+                let space = self.space_or_current(workspace.as_ref()).ok_or_else(gone)?;
+                if name == HIDDEN {
+                    self.desk.minimize_all_on(space);
+                } else {
+                    self.desk.set_name(space, Some(name));
+                }
+            }
+            Action::UnsetWorkspaceName { reference } => {
+                if !reference.as_ref().is_some_and(is_hidden) {
+                    let space = self.space_or_current(reference.as_ref()).ok_or_else(gone)?;
+                    self.desk.set_name(space, None);
+                }
+            }
+            Action::Quit { .. } => self.signal.stop(),
+            other => return Err(format!("not known here: {other:?}")),
+        }
+        self.arrange();
+        Ok(())
+    }
+
+    fn space_of(&self, to: &To) -> Option<usize> {
+        let space = match to {
+            To::Id(id) => usize::try_from(*id).ok()?.checked_sub(1)?,
+            To::Index(index) => usize::from(*index).checked_sub(1)?,
+            To::Name(name) => (0..SPACES).find(|s| self.desk.name(*s) == Some(name))?,
+        };
+        (space < SPACES).then_some(space)
+    }
+
+    fn space_or_current(&self, to: Option<&To>) -> Option<usize> {
+        to.map_or(Some(self.desk.current()), |to| self.space_of(to))
+    }
+
+    // ---- What there is -------------------------------------------------------
+
+    fn output_told(&self) -> Output {
+        let about = self.output.physical_properties();
+        let mode = self.output.current_mode();
+        let screen = self.desk.screen();
+        let modes = mode.map(|m| Mode {
+            width: m.size.w as u16,
+            height: m.size.h as u16,
+            refresh_rate: m.refresh as u32,
+            is_preferred: true,
+        });
+        Output {
+            name: self.output.name(),
+            make: about.make,
+            model: about.model,
+            serial: None,
+            physical_size: None,
+            current_mode: modes.is_some().then_some(0),
+            modes: modes.into_iter().collect(),
+            is_custom_mode: false,
+            vrr_supported: false,
+            vrr_enabled: false,
+            logical: Some(LogicalOutput {
+                x: 0,
+                y: 0,
+                width: screen.w as u32,
+                height: screen.h as u32,
+                scale: self.output.current_scale().fractional_scale(),
+                transform: Transform::Normal,
+            }),
+        }
+    }
+
+    fn workspaces_told(&self) -> Vec<Workspace> {
+        let desk = &self.desk;
+        let one = |id, idx, name| Workspace {
+            id,
+            idx,
+            name,
+            output: Some(self.output.name()),
+            is_urgent: false,
+            is_active: false,
+            is_focused: false,
+            active_window_id: None,
+        };
+        let mut all: Vec<_> = (0..desk.used())
+            .map(|space| {
+                let here = space == desk.current();
+                let on_it = |w: &&Win| w.space() == space && !w.minimized;
+                Workspace {
+                    is_active: here,
+                    is_focused: here,
+                    active_window_id: desk.windows().iter().rfind(on_it).map(|w| w.id),
+                    ..one(space as u64 + 1, space as u8 + 1, desk.name(space).cloned())
+                }
+            })
+            .collect();
+        if desk.minimized().next().is_some() {
+            all.push(one(HIDDEN_ID, all.len() as u8 + 1, Some(HIDDEN.into())));
+        }
+        all
+    }
+
+    fn windows_told(&self) -> Vec<Window> {
+        // While the shell has the keys no window has them
+        let focus = self.desk.focus().filter(|_| self.layer_focus().is_none());
+        let mut all: Vec<_> = self.desk.windows().iter().collect();
+        all.sort_by_key(|w| w.id);
+        all.into_iter()
+            .filter_map(|win| {
+                let known = self.windows.get(&win.id)?;
+                let rect = self.desk.rect(win);
+                let (title, app_id) = names(known);
+                Some(Window {
+                    id: win.id,
+                    title,
+                    app_id,
+                    pid: self.pid(known),
+                    workspace_id: Some(workspace_id(win)),
+                    is_focused: focus == Some(win.id),
+                    is_floating: true,
+                    is_urgent: false,
+                    layout: WindowLayout {
+                        pos_in_scrolling_layout: None,
+                        tile_size: (rect.w, rect.h),
+                        window_size: (rect.w as i32, rect.h as i32),
+                        tile_pos_in_workspace_view: Some((rect.x, rect.y)),
+                        window_offset_in_tile: (0.0, 0.0),
+                    },
+                    focus_timestamp: None,
+                })
+            })
+            .collect()
+    }
+
+    fn pid(&self, known: &Known) -> Option<i32> {
+        let client = known.toplevel().wl_surface().client()?;
+        client.get_credentials(&self.display).ok().map(|c| c.pid)
+    }
+
+    // ---- Telling it ----------------------------------------------------------
+
+    fn add_follower(&mut self, stream: &mut UnixStream) -> bool {
+        let Ok(mut follower) = stream.try_clone() else {
+            return false;
+        };
+        let keyboard = Event::KeyboardLayoutsChanged {
+            keyboard_layouts: KeyboardLayouts {
+                names: vec![self.look.keyboard.clone()],
+                current_idx: 0,
+            },
+        };
+        let all = [
+            json(&Reply::Ok(Response::Handled)),
+            json(&self.workspaces_event()),
+            json(&self.windows_event()),
+            json(&keyboard),
+        ];
+        let heard = say(&mut follower, &all.join("\n"));
+        if heard {
+            self.ipc.followers.push(follower);
+        }
+        heard
+    }
+
+    fn workspaces_event(&self) -> Event {
+        Event::WorkspacesChanged {
+            workspaces: self.workspaces_told(),
+        }
+    }
+
+    fn windows_event(&self) -> Event {
+        Event::WindowsChanged {
+            windows: self.windows_told(),
+        }
+    }
+
+    /// Tell the shell what changed. Costs nothing while nobody listens.
+    pub fn tell(&mut self) {
+        // Moving a window would send every step of it
+        if self.ipc.followers.is_empty() || self.held.is_some() {
+            return;
+        }
+        let now = [json(&self.workspaces_event()), json(&self.windows_event())];
+        let news = now.iter().zip(&self.ipc.told).filter(|(a, b)| a != b);
+        let news: Vec<_> = news.map(|(line, _)| line.clone()).collect();
+        for line in news {
+            self.ipc.followers.retain_mut(|f| say(f, &line));
+        }
+        self.ipc.told = now;
+    }
+}
+
+fn is_hidden(to: &To) -> bool {
+    matches!(to, To::Id(HIDDEN_ID)) || matches!(to, To::Name(name) if name == HIDDEN)
+}
+
+/// The title of a window and the name of its program.
+fn names(known: &Known) -> (Option<String>, Option<String>) {
+    with_states(known.toplevel().wl_surface(), |states| {
+        let data = states.data_map.get::<XdgToplevelSurfaceData>();
+        let data = data.and_then(|d| d.lock().ok());
+        data.map_or((None, None), |d| (d.title.clone(), d.app_id.clone()))
+    })
+}

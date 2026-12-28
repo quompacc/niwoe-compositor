@@ -7,6 +7,8 @@ mod desk;
 mod handlers;
 mod hud;
 mod input;
+mod ipc;
+mod layers;
 mod look;
 mod nested;
 mod paint;

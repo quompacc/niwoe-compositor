@@ -50,6 +50,9 @@ struct BarFace {
     scale: f64,
 }
 
+/// Minimised windows, the one under the pointer, the scale.
+type ChipsFace = (usize, Option<usize>, f64);
+
 #[derive(Default)]
 pub struct Hud {
     /// The window whose buttons are shown.
@@ -58,7 +61,7 @@ pub struct Hud {
     pub pressed: Option<(Id, Button)>,
     hot: Option<Target>,
     bar: Option<(BarFace, Picture)>,
-    chips: Option<((usize, Option<usize>, f64), Picture)>,
+    chips: Option<(ChipsFace, Picture)>,
 }
 
 /// The size of a bar with so many buttons.
@@ -101,6 +104,11 @@ impl Hud {
     /// Everything is drawn anew, for another look.
     pub fn forget(&mut self) {
         (self.bar, self.chips) = (None, None);
+    }
+
+    /// The pointer is on something else.
+    pub fn leave(&mut self) {
+        (self.over, self.hot) = (None, None);
     }
 
     /// Find what is under the pointer, and show or hide the buttons.

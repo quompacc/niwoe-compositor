@@ -179,3 +179,32 @@ fn the_edge_is_found_beside_the_window() {
     let corner = desk.at(r.x - 3.0, r.y - 3.0).unwrap().1;
     assert!(corner.left && corner.top && !corner.right && !corner.bottom);
 }
+
+#[test]
+fn a_bar_keeps_its_room() {
+    let mut desk = desk(0);
+    let screen = Rect::new(0.0, 0.0, 1600.0, 900.0);
+    desk.set_screen(screen, Rect::new(0.0, 0.0, 1600.0, 856.0));
+    desk.open(1, (400.0, 300.0), None);
+    desk.toggle_fill(1);
+    assert_eq!(rect(&desk, 1).h, 856.0);
+    desk.toggle_fullscreen(1);
+    assert_eq!(rect(&desk, 1).h, 900.0);
+    desk.set_mode(1, Mode::Snapped(Zone::Left));
+    assert_eq!(rect(&desk, 1).bottom(), 856.0 - GAP);
+}
+
+#[test]
+fn the_shell_minimises_by_way_of_a_workspace() {
+    let mut desk = desk(0);
+    desk.open(1, (400.0, 300.0), None);
+    desk.open(2, (400.0, 300.0), None);
+    assert_eq!(desk.used(), 2);
+    desk.send(2, 1);
+    desk.minimize_all_on(1);
+    assert_eq!(desk.minimized().map(|w| w.id).collect::<Vec<_>>(), [2]);
+    assert_eq!((desk.used(), desk.focus()), (2, Some(1)));
+    // Brought back it is where it was
+    desk.raise(2);
+    assert_eq!((desk.current(), desk.focus()), (0, Some(2)));
+}
