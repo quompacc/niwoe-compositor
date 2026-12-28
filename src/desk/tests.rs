@@ -1,3 +1,6 @@
+/// What a new desk has.
+const GAP: f64 = 8.0;
+
 use super::*;
 
 fn desk(windows: u64) -> Desk {

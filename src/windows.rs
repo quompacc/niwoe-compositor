@@ -17,6 +17,9 @@ pub struct Known {
     /// The edges pulled last. The opposite ones stay where they are while
     /// the program is still drawing its new size.
     pub pulled: Edges,
+    /// It lets the compositor decorate it. All others draw buttons of
+    /// their own.
+    pub bare: bool,
 }
 
 impl Known {
@@ -39,6 +42,7 @@ impl State {
             window: Window::new_wayland_window(surface),
             placed: false,
             pulled: Edges::default(),
+            bare: false,
         };
         self.windows.insert(self.last_id, known);
     }

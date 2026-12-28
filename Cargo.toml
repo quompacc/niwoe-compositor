@@ -13,6 +13,14 @@ smithay = { git = "https://github.com/Smithay/smithay.git", rev = "907cdaa774f9d
     "wayland_frontend",
     "desktop",
 ] }
+# The look of all NIWOE programs: measures, colours, symbols and drawing.
+# The compositor decides none of these itself.
+niwoe-config = { path = "../niwoe-shell-leiste/crates/niwoe-config" }
+niwoe-scene = { path = "../niwoe-shell-leiste/crates/niwoe-scene" }
+niwoe-sys = { path = "../niwoe-shell-leiste/crates/niwoe-sys" }
+niwoe-tokens = { path = "../niwoe-shell-leiste/crates/niwoe-tokens" }
+niwoe-ui = { path = "../niwoe-shell-leiste/crates/niwoe-ui" }
+tiny-skia = "0.11"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

@@ -7,12 +7,12 @@ mod desk;
 mod handlers;
 mod hud;
 mod input;
+mod look;
 mod nested;
 mod paint;
 mod probe;
 mod scene;
 mod state;
-mod theme;
 mod windows;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

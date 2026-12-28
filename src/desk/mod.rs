@@ -18,8 +18,6 @@ pub use snap::{Drop, Zone, drop_at};
 pub type Id = u64;
 
 pub const SPACES: usize = 9;
-/// Between windows side by side, and around them.
-pub const GAP: f64 = 8.0;
 /// Step between windows that would open exactly on each other.
 const CASCADE: f64 = 32.0;
 /// No window gets smaller, whatever its program allows.
@@ -63,6 +61,10 @@ struct Space {
 #[derive(Debug)]
 pub struct Desk {
     screen: Rect,
+    /// The screen without what the bars of the shell take.
+    room: Rect,
+    /// Between windows side by side, and around them.
+    gap: f64,
     /// From the lowest to the topmost.
     windows: Vec<Win>,
     spaces: [Space; SPACES],
@@ -79,6 +81,8 @@ impl Desk {
         };
         Self {
             screen: Rect::new(0.0, 0.0, width, height),
+            room: Rect::new(0.0, 0.0, width, height),
+            gap: 8.0,
             windows: Vec::new(),
             spaces: [space; SPACES],
             current: 0,
@@ -87,13 +91,24 @@ impl Desk {
         }
     }
 
-    pub fn set_screen(&mut self, width: f64, height: f64) {
-        self.screen = Rect::new(0.0, 0.0, width, height);
+    /// `room` is what the bars of the shell leave of the screen.
+    pub fn set_screen(&mut self, screen: Rect, room: Rect) {
+        (self.screen, self.room) = (screen, room);
         // Something of each window has to stay in reach
         for win in &mut self.windows {
-            win.free.x = win.free.x.clamp(80.0 - win.free.w, (width - 80.0).max(0.0));
-            win.free.y = win.free.y.clamp(0.0, (height - 40.0).max(0.0));
+            let free = &mut win.free;
+            let far = (room.right() - 80.0).max(room.x);
+            free.x = free.x.clamp((room.x + 80.0 - free.w).min(far), far);
+            free.y = free.y.clamp(room.y, (room.bottom() - 40.0).max(room.y));
         }
+    }
+
+    pub fn set_gap(&mut self, gap: f64) {
+        self.gap = gap;
+    }
+
+    pub fn room(&self) -> Rect {
+        self.room
     }
 
     pub fn screen(&self) -> Rect {
@@ -101,7 +116,7 @@ impl Desk {
     }
 
     fn area(&self) -> Rect {
-        self.screen.grown(-GAP)
+        self.room.grown(-self.gap)
     }
 
     pub fn is_arranged(&self) -> bool {
@@ -293,8 +308,8 @@ impl Desk {
     /// Where a window dropped now would go.
     pub fn place_of(&self, drop: Drop) -> Rect {
         match drop {
-            Drop::Fill => self.screen,
-            Drop::Zone(zone) => zone.rect(&self.area(), self.spaces[self.current].split, GAP),
+            Drop::Fill => self.room,
+            Drop::Zone(zone) => zone.rect(&self.area(), self.spaces[self.current].split, self.gap),
         }
     }
 
@@ -311,8 +326,8 @@ impl Desk {
         let area = self.area();
         match win.mode {
             Mode::Fullscreen => self.screen,
-            Mode::Filled => self.screen,
-            Mode::Snapped(zone) => zone.rect(&area, self.spaces[win.space].split, GAP),
+            Mode::Filled => self.room,
+            Mode::Snapped(zone) => zone.rect(&area, self.spaces[win.space].split, self.gap),
             Mode::Free if self.is_column(win) => self.column(win, &area),
             Mode::Free => win.free,
         }
@@ -321,7 +336,7 @@ impl Desk {
     fn column(&self, win: &Win, area: &Rect) -> Rect {
         let all = self.columns(win.space);
         let sum: f64 = all.iter().map(|w| w.weight).sum();
-        let room = area.w - GAP * (all.len() as f64 - 1.0);
+        let room = area.w - self.gap * (all.len() as f64 - 1.0);
         let mut x = area.x;
         for one in all {
             let w = room * one.weight / sum;
@@ -329,7 +344,7 @@ impl Desk {
                 let left = x.round();
                 return Rect::new(left, area.y, (x + w).round() - left, area.h);
             }
-            x += w + GAP;
+            x += w + self.gap;
         }
         *area
     }

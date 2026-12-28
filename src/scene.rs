@@ -12,13 +12,12 @@ use smithay::backend::renderer::element::{
 };
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
-use smithay::utils::{IsAlive, Physical, Point, Rectangle, Scale};
+use smithay::utils::{IsAlive, Rectangle, Scale};
 use smithay::wayland::compositor::with_states;
 
 use crate::desk::{Mode, Rect, drop_at};
 use crate::hud::{bar_rect, chips_rect};
 use crate::state::{Held, State};
-use crate::theme::{self, Color};
 
 render_elements! {
     pub Piece<=GlesRenderer>;
@@ -27,7 +26,7 @@ render_elements! {
     Flat=SolidColorRenderElement,
 }
 
-fn flat(rect: &Rect, scale: f64, color: Color) -> Piece {
+fn flat(rect: &Rect, scale: f64, color: [f32; 4]) -> Piece {
     let px = |v: f64| (v * scale).round() as i32;
     let (x, y) = (px(rect.x), px(rect.y));
     let size = (px(rect.right()) - x, px(rect.bottom()) - y);
@@ -38,7 +37,7 @@ fn flat(rect: &Rect, scale: f64, color: Color) -> Piece {
 }
 
 /// A thin line round a window.
-fn border(rect: &Rect, scale: f64, color: Color) -> impl Iterator<Item = Piece> {
+fn border(rect: &Rect, scale: f64, color: [f32; 4]) -> impl Iterator<Item = Piece> {
     let (r, w) = (rect.grown(1.0), 1.0);
     [
         Rect::new(r.x, r.y, r.w, w),
@@ -55,17 +54,12 @@ impl State {
         let scale = self.output.current_scale().fractional_scale();
         let mut out = Vec::new();
         self.pointer_piece(scale, &mut out);
-        let point = |x: f64, y: f64| Point::<f64, Physical>::from((x * scale, y * scale));
         let renderer = self.screen.renderer();
 
         if let Some(rect) = chips_rect(&self.desk) {
-            let chips = self.hud.chips(&self.desk);
-            let at = point(rect.x, rect.y);
-            let kind = Kind::Unspecified;
-            let image = MemoryRenderBufferRenderElement::from_buffer(
-                renderer, at, chips, None, None, None, kind,
-            );
-            out.extend(image.ok().map(Piece::from));
+            let chips = self.hud.chips(self.look.palette, &self.desk, scale);
+            let image = chips.piece(renderer, rect.x, rect.y, scale);
+            out.extend(image.map(Piece::from));
         }
         let focus = self.desk.focus();
         // The place a held window would take lies right below that window
@@ -83,18 +77,11 @@ impl State {
             };
             let rect = self.desk.rect(win);
             if self.hud.over == Some(win.id) {
-                let bar = self.hud.bar(win.mode == Mode::Filled);
+                let filled = win.mode == Mode::Filled;
+                let bar = self.hud.bar(self.look.palette, filled, scale);
                 let at = bar_rect(&rect);
-                let image = MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    point(at.x, at.y),
-                    bar,
-                    None,
-                    None,
-                    None,
-                    Kind::Unspecified,
-                );
-                out.extend(image.ok().map(Piece::from));
+                let image = bar.piece(renderer, at.x, at.y, scale);
+                out.extend(image.map(Piece::from));
             }
             let Some(at) = self.space.element_location(&known.window) else {
                 continue;
@@ -108,12 +95,7 @@ impl State {
             if !matches!(win.mode, Mode::Filled | Mode::Fullscreen) {
                 let size = geometry.size.to_f64();
                 let real = Rect::new(at.x.into(), at.y.into(), size.w, size.h);
-                let active = focus == Some(win.id);
-                let color = if active {
-                    theme::ACTIVE
-                } else {
-                    theme::INACTIVE
-                };
+                let color = self.look.line(focus == Some(win.id));
                 out.extend(border(&real, scale, color));
             }
             let window: Vec<Piece> =
@@ -122,7 +104,7 @@ impl State {
                     .render_elements(renderer, corner, Scale::from(scale), 1.0);
             out.extend(window);
             if let Some(place) = place.take() {
-                out.push(flat(&place, scale, theme::PLACE));
+                out.push(flat(&place, scale, self.look.place()));
             }
         }
         out

@@ -8,7 +8,6 @@ use smithay::reexports::calloop::EventLoop;
 use smithay::utils::{Rectangle, Transform};
 
 use crate::state::{Screen, State};
-use crate::theme;
 
 pub fn output(name: &str) -> Output {
     let about = PhysicalProperties {
@@ -77,13 +76,14 @@ fn draw(
     damage: &mut OutputDamageTracker,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pieces = state.pieces();
+    let ground = state.look.ground();
     let Screen::Nested(backend) = &mut state.screen else {
         return Ok(());
     };
     let size = backend.window_size();
     {
         let (renderer, mut target) = backend.bind()?;
-        damage.render_output(renderer, &mut target, 0, &pieces, theme::GROUND)?;
+        damage.render_output(renderer, &mut target, 0, &pieces, ground)?;
     }
     backend.submit(Some(&[Rectangle::from_size(size)]))?;
     state.shown();

@@ -157,6 +157,13 @@ impl XdgShellHandler for State {
 }
 
 impl State {
+    fn set_bare(&mut self, top: &ToplevelSurface, bare: bool) {
+        let id = self.id_of(top.wl_surface());
+        if let Some(known) = id.and_then(|id| self.windows.get_mut(&id)) {
+            known.bare = bare;
+        }
+    }
+
     fn place(&mut self, surface: &ToplevelSurface, mode: Mode) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.desk.set_mode(id, mode);
@@ -190,6 +197,7 @@ impl State {
 /// Programs draw no title bar of their own where they can do without.
 impl XdgDecorationHandler for State {
     fn new_decoration(&mut self, top: ToplevelSurface) {
+        self.set_bare(&top, true);
         top.with_pending_state(|state| state.decoration_mode = Some(Decoration::ServerSide));
     }
 
@@ -204,7 +212,9 @@ impl XdgDecorationHandler for State {
         self.request_mode(top, Decoration::ServerSide);
     }
 
-    fn decoration_destroyed(&mut self, _: ToplevelSurface) {}
+    fn decoration_destroyed(&mut self, top: ToplevelSurface) {
+        self.set_bare(&top, false);
+    }
 }
 
 impl SeatHandler for State {

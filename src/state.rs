@@ -30,8 +30,9 @@ use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 
-use crate::desk::{Desk, Id, Moving, Resizing};
+use crate::desk::{Desk, Id, Moving, Rect, Resizing};
 use crate::hud::Hud;
+use crate::look::Look;
 use crate::windows::Known;
 
 /// Where the picture goes.
@@ -65,6 +66,7 @@ pub struct State {
     pub screen: Screen,
     pub output: Output,
 
+    pub look: Look,
     pub desk: Desk,
     pub hud: Hud,
     pub held: Option<Held>,
@@ -126,9 +128,9 @@ impl State {
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
-        let layout = keyboard_layout().unwrap_or_default();
+        let look = Look::load();
         let keys = XkbConfig {
-            layout: &layout,
+            layout: &look.keyboard,
             ..XkbConfig::default()
         };
         seat.add_keyboard(keys, 400, 30)?;
@@ -160,6 +162,7 @@ impl State {
             screen,
             output,
             desk: Desk::new(1.0, 1.0),
+            look,
             hud: Hud::default(),
             held: None,
             windows: HashMap::new(),
@@ -171,7 +174,9 @@ impl State {
             seat,
             protocols,
         };
+        state.desk.set_gap(state.look.gap);
         state.screen_changed();
+        crate::look::follow(&event_loop.handle());
         Ok(state)
     }
 
@@ -179,9 +184,18 @@ impl State {
     pub fn screen_changed(&mut self) {
         if let Some(rect) = self.space.output_geometry(&self.output) {
             let size = rect.size.to_f64();
-            self.desk.set_screen(size.w, size.h);
+            let screen = Rect::new(0.0, 0.0, size.w, size.h);
+            self.desk.set_screen(screen, screen);
             self.arrange();
         }
+    }
+
+    /// The user chose another look in the settings.
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+        self.hud.forget();
+        self.desk.set_gap(self.look.gap);
+        self.arrange();
     }
 
     /// Start a program on this desktop.
@@ -200,19 +214,6 @@ impl State {
             Err(error) => tracing::warn!("{program}: {error}"),
         }
     }
-}
-
-/// The layout chosen in the settings of NIWOE.
-fn keyboard_layout() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let text = std::fs::read_to_string(format!("{home}/.config/niwoe/config.toml")).ok()?;
-    let line = text
-        .lines()
-        .find_map(|l| l.strip_prefix("keyboard_layout"))?;
-    let name = line.split('"').nth(1)?;
-    // Without a layout of that name there would be no keyboard at all
-    let known = std::path::Path::new("/usr/share/X11/xkb/symbols").join(name);
-    (!name.is_empty() && known.is_file()).then(|| name.to_owned())
 }
 
 /// The device programs should draw with.

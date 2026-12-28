@@ -1,6 +1,6 @@
 //! Windows in the hand of the user: moving and resizing.
 
-use super::{Desk, Drop, Edges, GAP, Id, Mode, Rect, drop_at};
+use super::{Desk, Drop, Edges, Id, Mode, Rect, drop_at};
 
 /// How far the pointer goes before a held window comes loose, so that a
 /// click does not move it.
@@ -59,13 +59,13 @@ impl Desk {
             self.change_turn(held.id, x);
             return None;
         }
-        let screen = self.screen;
+        let (screen, top) = (self.screen, self.room.y);
         let win = self.get_mut(held.id)?;
         // Taken from its place it gets back its own size, under the pointer
         win.mode = Mode::Free;
         win.free.x = (x - held.grip.0 * win.free.w).round();
         let below = held.grip.1.min(win.free.h - 8.0);
-        win.free.y = (y - below).round().max(screen.y);
+        win.free.y = (y - below).round().max(top);
         drop_at(&screen, x, y)
     }
 
@@ -178,7 +178,7 @@ impl Desk {
                     to.x = from.right() - to.w;
                 }
                 if held.edges.top {
-                    let most = from.bottom() - self.screen.y;
+                    let most = from.bottom() - self.room.y;
                     to.h = (from.h - dy).max(least.1).min(most).round();
                     to.y = from.bottom() - to.h;
                 }
@@ -198,7 +198,7 @@ impl Desk {
             let Mode::Snapped(zone) = win.mode else {
                 continue;
             };
-            let (w, h) = (win.least.0 + GAP / 2.0, win.least.1 + GAP / 2.0);
+            let (w, h) = (win.least.0 + self.gap / 2.0, win.least.1 + self.gap / 2.0);
             let across = &mut out[0][usize::from(!zone.is_left())];
             *across = across.max(w / area.w);
             if !zone.is_half() {
@@ -242,7 +242,7 @@ impl Desk {
             right: !left,
             ..Edges::default()
         };
-        let by = (self.screen.w - 2.0 * GAP) * part;
+        let by = (self.room.w - 2.0 * self.gap) * part;
         if let Some(held) = self.begin_resize(id, edges, 0.0, 0.0) {
             self.resize_to(&held, if left { -by } else { by }, 0.0);
         }

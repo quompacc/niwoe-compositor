@@ -180,7 +180,9 @@ impl State {
             self.hud.over = None;
             return None;
         }
-        self.hud.follow(&self.desk, at.x, at.y)
+        let windows = &self.windows;
+        let bare = |id| windows.get(&id).is_some_and(|k| k.bare);
+        self.hud.follow(&self.desk, at.x, at.y, bare)
     }
 
     /// The surface of the topmost window under a point, menus first.
@@ -211,6 +213,8 @@ impl State {
         let at = pointer.current_location();
         if state == ButtonState::Released && self.held.is_some() {
             self.let_go(at);
+        } else if state == ButtonState::Released && self.hud.pressed.is_some() {
+            self.button_released(at);
         } else if state == ButtonState::Pressed && !pointer.is_grabbed() {
             let menu = self.popup_at(at).is_some();
             if !menu {
@@ -234,8 +238,8 @@ impl State {
     fn pressed(&mut self, button: u32, at: Point<f64, Logical>) -> bool {
         let target = self.target(at);
         let Some(id) = target.map(|t| match t {
-            Target::Button(id, _) | Target::Edge(id, _) | Target::Window(id) => id,
-            Target::Chip(id) => id,
+            Target::Button(id, _) | Target::Edge(id, _) => id,
+            Target::Bar(id) | Target::Chip(id) | Target::Window(id) => id,
         }) else {
             return true;
         };
@@ -245,11 +249,9 @@ impl State {
         let command = keys.is_some_and(|k| self.is_command(&k));
         let mut ours = true;
         match target {
-            Some(Target::Button(_, _)) if button != LEFT => {}
-            Some(Target::Button(_, Button::Grip)) => self.hold_window(id, serial),
-            Some(Target::Button(_, Button::Minimize)) => self.desk.minimize(id),
-            Some(Target::Button(_, Button::Fill)) => self.desk.toggle_fill(id),
-            Some(Target::Button(_, Button::Close)) => self.close(id),
+            Some(Target::Button(..) | Target::Bar(_)) if button != LEFT => {}
+            Some(Target::Button(_, Button::Grip) | Target::Bar(_)) => self.hold_window(id, serial),
+            Some(Target::Button(_, button)) => self.hud.pressed = Some((id, button)),
             Some(Target::Edge(_, edges)) if button == LEFT => self.hold_edge(id, edges, serial),
             // From anywhere in the window, with the key held
             Some(Target::Window(_)) if command && button == LEFT => self.hold_window(id, serial),
@@ -265,6 +267,25 @@ impl State {
         }
         self.arrange();
         ours
+    }
+
+    /// A button of ours acts when it is released where it was pressed.
+    fn button_released(&mut self, at: Point<f64, Logical>) {
+        let target = self.target(at);
+        let Some((id, button)) = self.hud.pressed.take() else {
+            return;
+        };
+        if target == Some(Target::Button(id, button)) {
+            match button {
+                Button::Minimize => self.desk.minimize(id),
+                Button::Fill => self.desk.toggle_fill(id),
+                Button::Close => self.close(id),
+                Button::Grip => {}
+            }
+        }
+        // Other things may lie under the pointer now
+        self.target(at);
+        self.arrange();
     }
 
     /// The window follows the pointer until the button is released.
@@ -342,7 +363,7 @@ impl State {
             (Some(Held::Window(_)), _) => CursorIcon::Grabbing,
             (Some(Held::Edge(held)), _) => shape(held.edges),
             (None, Some(Target::Edge(_, edges))) => shape(edges),
-            (None, Some(Target::Button(_, Button::Grip))) => CursorIcon::Grab,
+            (None, Some(Target::Button(_, Button::Grip) | Target::Bar(_))) => CursorIcon::Grab,
             _ => CursorIcon::Default,
         }
     }

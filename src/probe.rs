@@ -19,7 +19,6 @@ use smithay::utils::{Rectangle, Transform};
 
 use crate::input::{LEFT, RIGHT};
 use crate::state::{Screen, State};
-use crate::theme;
 
 type Fallible<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -111,10 +110,11 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
 fn draw(state: &mut State, file: Option<&str>) -> Fallible {
     let pieces = state.pieces();
     let mut damage = OutputDamageTracker::from_output(&state.output);
+    let ground = state.look.ground();
     let renderer = state.screen.renderer();
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, SIZE.into())?;
     let mut target = renderer.bind(&mut texture)?;
-    damage.render_output(renderer, &mut target, 0, &pieces, theme::GROUND)?;
+    damage.render_output(renderer, &mut target, 0, &pieces, ground)?;
     if let Some(file) = file {
         let all = Rectangle::from_size(SIZE.into());
         let copy = renderer.copy_framebuffer(&target, all, Fourcc::Abgr8888)?;
