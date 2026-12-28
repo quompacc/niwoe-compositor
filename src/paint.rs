@@ -3,21 +3,28 @@
 
 use niwoe_scene::draw;
 use niwoe_scene::kit::{self, Rect};
-use niwoe_tokens::{Color, Palette, Preview};
+use niwoe_tokens::{Color, FileDialog, Files, Palette};
 use niwoe_ui::scale::{self, Scale};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
+use smithay::backend::renderer::element::{Element, Id, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use tiny_skia::{PathBuilder, Pixmap, PixmapMut};
 
-/// The bar of buttons that lies over the content is the same everywhere.
-pub const BAR: Preview = Preview::DEFAULT;
+use crate::glass::Glass;
+use crate::scene::Piece;
+
+/// The buttons are those of the file manager, to the pixel.
+pub const BAR: Files = Files::DEFAULT;
+/// Before the first and after the last of them.
+pub const BAR_END: f32 = BAR.tile_gap as f32 * 1.5;
 
 pub struct Picture {
+    /// Of the glass behind it.
+    id: Id,
     buffer: MemoryRenderBuffer,
     pixels: (i32, i32),
     /// Logical.
@@ -34,53 +41,56 @@ impl Picture {
         let pixels = (pixmap.width() as i32, pixmap.height() as i32);
         let (format, turn) = (Fourcc::Abgr8888, Transform::Normal);
         Self {
+            id: Id::new(),
             buffer: MemoryRenderBuffer::from_slice(pixmap.data(), format, pixels, 1, turn, None),
             pixels,
             size: (w as i32, h as i32),
         }
     }
 
-    pub fn piece(
+    /// The picture and the glass behind it.
+    pub fn put(
         &self,
         renderer: &mut GlesRenderer,
         x: f64,
         y: f64,
         scale: f64,
-    ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
+        glass: &Glass,
+        out: &mut Vec<Piece>,
+    ) {
         let at = Point::<f64, Physical>::from(((x * scale).round(), (y * scale).round()));
         let (size, kind) = (Some(self.size.into()), Kind::Unspecified);
         // The whole picture; without this a part as large as `size` is shown
         let pixels = Size::<i32, Logical>::from(self.pixels);
         let all = Some(Rectangle::from_size(pixels.to_f64()));
-        MemoryRenderBufferRenderElement::from_buffer(
-            renderer,
-            at,
-            &self.buffer,
-            None,
-            all,
-            size,
-            kind,
-        )
-        .ok()
+        let buffer = &self.buffer;
+        let image = MemoryRenderBufferRenderElement::from_buffer(
+            renderer, at, buffer, None, all, size, kind,
+        );
+        if let Ok(image) = image {
+            let place = image.geometry(scale.into());
+            out.push(image.into());
+            out.extend(glass.pane(self.id.clone(), vec![place]).map(Piece::from));
+        }
     }
 }
 
-/// The ground of a bar or menu: one colour and a thin rim.
+/// The ground of a bar: the tint of the file manager's glass.
 pub fn ground(out: &mut PixmapMut, p: Palette, w: f64, h: f64) {
-    let (all, radius) = (
-        Rect::new(0.0, 0.0, w as f32, h as f32),
-        BAR.bar_radius as f32,
-    );
-    kit::round_fill(out, all, radius, p.surface_alt);
-    kit::rim(out, all, radius, p.border);
+    let all = Rect::new(0.0, 0.0, w as f32, h as f32);
+    let tint = Color {
+        a: FileDialog::cover(p, true),
+        ..p.surface
+    };
+    kit::round_fill(out, all, 0.0, tint);
 }
 
 /// A drawing on a field of 24, strokes as thick as those of the symbols.
 pub fn strokes(out: &mut PixmapMut, r: &Rect, ink: Color, lines: &[&[(f32, f32)]]) {
-    let part = BAR.icon as f32 / 24.0;
+    let part = BAR.button_icon as f32 / 24.0;
     let (x, y) = (
-        r.x + (r.w - BAR.icon as f32) / 2.0,
-        r.middle() - BAR.icon as f32 / 2.0,
+        r.x + (r.w - BAR.button_icon as f32) / 2.0,
+        r.middle() - BAR.button_icon as f32 / 2.0,
     );
     let mut path = PathBuilder::new();
     for line in lines {

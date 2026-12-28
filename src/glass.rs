@@ -110,7 +110,6 @@ impl Glass {
         scale: f64,
         whole: Option<Rectangle<i32, Logical>>,
     ) -> Option<Pane> {
-        let programs = self.0.clone()?;
         let asked = with_states(surface, |states| {
             let mut cached = states
                 .cached_state
@@ -118,7 +117,14 @@ impl Glass {
             cached.current().blur_region.as_ref().map(rects)
         });
         let parts = asked.or_else(|| whole.map(|all| vec![all]))?;
-        let parts: Vec<_> = parts.iter().map(|r| placed(*r, at, scale)).collect();
+        let parts = parts.iter().map(|r| placed(*r, at, scale)).collect();
+        // One pane per surface, known again in the next picture
+        self.pane(Id::from_wayland_resource(surface).namespaced(0), parts)
+    }
+
+    /// Glass at these places of the screen.
+    pub fn pane(&self, id: Id, parts: Vec<Rectangle<i32, Physical>>) -> Option<Pane> {
+        let programs = self.0.clone()?;
         let around = parts
             .iter()
             .copied()
@@ -129,8 +135,7 @@ impl Glass {
             (r.loc.x, r.loc.y, r.size.w, r.size.h).hash(&mut look);
         }
         Some(Pane {
-            // One pane per surface, known again in the next picture
-            id: Id::from_wayland_resource(surface).namespaced(0),
+            id,
             look: CommitCounter::from(look.finish() as usize),
             place: Rectangle::new(
                 around.loc - Point::from((MARGIN, MARGIN)),

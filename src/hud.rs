@@ -66,9 +66,8 @@ pub struct Hud {
 
 /// The size of a bar with so many buttons.
 fn bar_size(count: usize) -> (f64, f64) {
-    let n = count as i32;
-    let w = 2 * BAR.bar_end + n * BAR.button + (n - 1) * BAR.button_gap;
-    (w.into(), BAR.bar.into())
+    let w = 2.0 * paint::BAR_END + count as f32 * BAR.button as f32;
+    (w.into(), BAR.head.into())
 }
 
 /// Which of the buttons is at `x`, `y` from the corner of its bar.
@@ -78,16 +77,15 @@ fn button_at(count: usize, x: f64, y: f64) -> Option<usize> {
 
 fn button_box(n: usize) -> Cell {
     let size = BAR.button as f32;
-    let x = BAR.bar_end as f32 + n as f32 * (size + BAR.button_gap as f32);
-    Cell::new(x, (BAR.bar as f32 - size) / 2.0, size, size)
+    let x = paint::BAR_END + n as f32 * size;
+    Cell::new(x, (BAR.head as f32 - size) / 2.0, size, size)
 }
 
+/// In the corner of the window, where the file manager has its buttons.
 pub fn bar_rect(window: &Rect) -> Rect {
     let (w, h) = bar_size(BUTTONS.len());
-    let margin = f64::from(BAR.bar_margin);
     // In a window smaller than the bar the closing button stays in reach
-    let x = window.right() - w - margin;
-    Rect::new(x, window.y + margin, w, h)
+    Rect::new(window.right() - w, window.y, w, h)
 }
 
 pub fn chips_rect(desk: &Desk) -> Option<Rect> {
@@ -95,7 +93,7 @@ pub fn chips_rect(desk: &Desk) -> Option<Rect> {
     let room = desk.room();
     let (w, h) = bar_size(count);
     let x = (room.x + (room.w - w) / 2.0).round();
-    let y = room.bottom() - h - f64::from(BAR.bar_margin);
+    let y = room.bottom() - h;
     // The taskbar of the shell shows them already
     (count > 0 && room == desk.screen()).then(|| Rect::new(x, y, w, h))
 }
@@ -190,7 +188,7 @@ fn draw_bar(p: Palette, face: BarFace) -> Picture {
             let r = button_box(n);
             let hot = face.hot == Some(button);
             if let Some(fill) = kit::state_fill(p, false, hot, hot && face.pressed) {
-                kit::round_fill(out, r, BAR.button_radius as f32, fill);
+                kit::round_fill(out, r, BAR.radius as f32, fill);
             }
             sign(out, p, button, &r, face.filled);
         }
@@ -221,8 +219,8 @@ fn sign(out: &mut tiny_skia::PixmapMut, p: Palette, button: Button, r: &Cell, fi
             return;
         }
     };
-    let x = r.x + (r.w - BAR.icon as f32) / 2.0;
-    draw::symbol(out, symbol, p.text, BAR.icon, x, r.middle());
+    let x = r.x + (r.w - BAR.button_icon as f32) / 2.0;
+    draw::symbol(out, symbol, p.text, BAR.button_icon, x, r.middle());
 }
 
 fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Picture {
@@ -232,10 +230,10 @@ fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Pictu
         for n in 0..count {
             let r = button_box(n);
             if let Some(fill) = kit::state_fill(p, false, hot == Some(n), false) {
-                kit::round_fill(out, r, BAR.button_radius as f32, fill);
+                kit::round_fill(out, r, BAR.radius as f32, fill);
             }
-            let x = r.x + (r.w - BAR.icon as f32) / 2.0;
-            draw::symbol(out, Symbol::Window, p.text, BAR.icon, x, r.middle());
+            let x = r.x + (r.w - BAR.button_icon as f32) / 2.0;
+            draw::symbol(out, Symbol::Window, p.text, BAR.button_icon, x, r.middle());
         }
     })
 }

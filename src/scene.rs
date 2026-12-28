@@ -68,8 +68,7 @@ impl State {
 
         if let Some(rect) = chips_rect(&self.desk) {
             let chips = self.hud.chips(self.look.palette, &self.desk, scale);
-            let image = chips.piece(renderer, rect.x, rect.y, scale);
-            out.extend(image.map(Piece::from));
+            chips.put(renderer, rect.x, rect.y, scale, &self.glass, &mut out);
         }
         let focus = self.desk.focus();
         // The place a held window would take lies right below that window
@@ -90,8 +89,7 @@ impl State {
                 let filled = win.mode == Mode::Filled;
                 let bar = self.hud.bar(self.look.palette, filled, scale);
                 let at = bar_rect(&rect);
-                let image = bar.piece(renderer, at.x, at.y, scale);
-                out.extend(image.map(Piece::from));
+                bar.put(renderer, at.x, at.y, scale, &self.glass, &mut out);
             }
             let Some(at) = self.space.element_location(&known.window) else {
                 continue;
