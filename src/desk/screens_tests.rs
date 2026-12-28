@@ -101,6 +101,26 @@ fn windows_come_back_with_their_screen() {
 }
 
 #[test]
+fn a_window_of_a_larger_screen_is_wholly_seen_on_a_smaller_one() {
+    let mut desk = two();
+    let large = ("c".into(), Rect::new(1600.0, 0.0, 3000.0, 2000.0));
+    let large: Shape = (large.0, large.1, large.1);
+    let small = shape("a", 0.0, 1600.0);
+    desk.set_screens(&[small.clone(), large.clone()]);
+    desk.be_on(1);
+    desk.open(1, (600.0, 400.0), None);
+    let at = rect(&desk, 1);
+    let mut held = desk.begin_move(1, at.x, at.y).unwrap();
+    desk.move_to(&mut held, 3900.0, 1500.0);
+    let before = rect(&desk, 1);
+    desk.set_screens(std::slice::from_ref(&small));
+    let r = rect(&desk, 1);
+    assert_eq!((r.right(), r.bottom()), (1600.0, 860.0));
+    desk.set_screens(&[small, large]);
+    assert_eq!(rect(&desk, 1), before);
+}
+
+#[test]
 fn a_window_moved_since_stays_where_it_was_put() {
     let mut desk = two();
     desk.open(1, (600.0, 400.0), None);

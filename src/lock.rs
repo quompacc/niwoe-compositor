@@ -269,6 +269,10 @@ impl State {
             asked.lock();
             tracing::info!("locked");
         }
+    }
+
+    /// The lock screen may draw its next picture.
+    pub fn lock_frames(&self, at: usize) {
         let output = self.output(at);
         if let Some(surface) = self.lock.on(output) {
             let (output, time) = (output, self.started.elapsed());

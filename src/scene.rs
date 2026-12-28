@@ -19,7 +19,7 @@ use crate::desk::{Mode, Rect, drop_at};
 use crate::glass::{Pane, Under};
 use crate::hud::{bar_rect, chips_rect};
 use crate::monitors::View;
-use crate::state::{Held, State};
+use crate::state::{Held, Screen, State};
 
 render_elements! {
     pub Piece<=GlesRenderer>;
@@ -58,13 +58,18 @@ fn border(ids: &[ElementId; 4], rect: &Rect, view: &View, color: [f32; 4]) -> [P
 impl State {
     /// What one screen shows, from the front to the back.
     pub fn pieces(&mut self, at: usize) -> Vec<Piece> {
+        self.monitors[at].redraw = false;
         let mut out = Vec::new();
         if self.asleep {
             return out;
         }
         let view = self.view(at);
-        // On another desktop that one draws the pointer
-        self.program_pointer(&view, Point::default(), &mut out);
+        if matches!(self.screen, Screen::Real(_)) {
+            self.whole_pointer(&view, Point::default(), &mut out);
+        } else {
+            // On another desktop that one draws the pointer
+            self.program_pointer(&view, Point::default(), &mut out);
+        }
         self.desktop_pieces(&view, &mut out);
         out
     }
@@ -148,10 +153,10 @@ impl State {
         self.layer_pieces(Layer::Background, view, out);
     }
 
-    /// The picture of a screen is out: programs may draw the next one.
+    /// The picture of a screen is made: programs may draw the next one. When
+    /// it can be seen, `lock_shown` has to be told.
     pub fn shown(&mut self, at: usize) {
-        self.monitors[at].redraw = false;
-        self.lock_shown(at);
+        self.lock_frames(at);
         if self.asleep {
             return;
         }

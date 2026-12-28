@@ -13,13 +13,16 @@ use smithay::input::keyboard::XkbConfig;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
 use smithay::reexports::calloop::generic::Generic;
-use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
+use smithay::reexports::calloop::{
+    EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
+};
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::wayland::background_effect::BackgroundEffectState;
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
+use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
@@ -48,6 +51,7 @@ use crate::ipc::Ipc;
 use crate::lock::Lock;
 use crate::look::Look;
 use crate::monitors::Monitor;
+use crate::real::Real;
 use crate::windows::Known;
 
 /// Where the picture goes.
@@ -56,6 +60,8 @@ pub enum Screen {
     Nested(Box<WinitGraphicsBackend<GlesRenderer>>),
     /// Nowhere, for tests.
     Hidden(Box<GlesRenderer>),
+    /// The screens of the computer.
+    Real(Box<Real>),
 }
 
 impl Screen {
@@ -63,6 +69,7 @@ impl Screen {
         match self {
             Self::Nested(backend) => backend.renderer(),
             Self::Hidden(renderer) => renderer,
+            Self::Real(real) => &mut real.renderer,
         }
     }
 }
@@ -109,6 +116,8 @@ pub struct State {
     pub dirty: bool,
     /// The screens are off.
     pub asleep: bool,
+    /// The key held down, if it does something again and again.
+    pub repeating: Option<RegistrationToken>,
 
     pub seat: Seat<Self>,
     pub protocols: Protocols,
@@ -131,6 +140,8 @@ pub struct Protocols {
     /// For the clipboard history of the shell.
     pub clipboard: ext_data_control::DataControlState,
     pub old_clipboard: wlr_data_control::DataControlState,
+    /// Tells when a picture of a program is finished, if the card can.
+    pub sync: Option<DrmSyncobjState>,
     // Only have to stay alive
     _decoration: XdgDecorationState,
     _output: OutputManagerState,
@@ -196,6 +207,7 @@ impl State {
             data_device: DataDeviceState::new::<Self>(&dh),
             primary,
             activation: XdgActivationState::new::<Self>(&dh),
+            sync: None,
             _decoration: XdgDecorationState::new::<Self>(&dh),
             _output: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             _viewporter: ViewporterState::new::<Self>(&dh),
@@ -236,6 +248,7 @@ impl State {
             drop_mark: ElementId::new(),
             dirty: true,
             asleep: false,
+            repeating: None,
             seat,
             protocols,
         };
@@ -250,7 +263,11 @@ impl State {
         if before.keyboard != self.look.keyboard {
             self.set_keyboard();
         }
+        if before.pointing != self.look.pointing {
+            self.settle_devices();
+        }
         if before.outputs != self.look.outputs {
+            self.scan_screens();
             self.use_kept_screens();
         }
         self.hud.forget();

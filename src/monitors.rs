@@ -221,6 +221,21 @@ impl State {
             .unwrap_or_else(|| self.desk.here())
     }
 
+    /// The smallest area with all screens in it.
+    pub fn whole_desk(&self) -> Rectangle<i32, Logical> {
+        let all = self.space.outputs();
+        let all = all.filter_map(|o| self.space.output_geometry(o));
+        all.reduce(Rectangle::merge).unwrap_or_default()
+    }
+
+    /// The nearest point that can be seen.
+    pub fn on_screen(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
+        let screen = self.desk.places()[self.desk.place_at(at.x, at.y)].screen;
+        let inside = |v: f64, from: f64, to: f64| v.clamp(from, (to - 1.0).max(from));
+        let x = inside(at.x, screen.x, screen.right());
+        (x, inside(at.y, screen.y, screen.bottom())).into()
+    }
+
     // ---- Pictures ------------------------------------------------------------
 
     /// After every round of events: which screens need a new picture.

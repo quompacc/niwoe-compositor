@@ -48,6 +48,9 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         .insert_source(events, move |event, _, state| match event {
             WinitEvent::Resized { size, .. } => {
                 let output = state.output(0);
+                if let Some(before) = output.current_mode() {
+                    output.delete_mode(before);
+                }
                 output.change_current_state(Some(mode(size)), None, None, None);
                 state.use_kept_screens();
             }
@@ -119,6 +122,7 @@ impl Canvas {
         }
         backend.submit(Some(&[all]))?;
         state.shown(0);
+        state.lock_shown(0);
         Ok(())
     }
 }

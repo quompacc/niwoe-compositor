@@ -137,13 +137,19 @@ impl State {
             Request::Version => Ok(Response::Version(env!("CARGO_PKG_VERSION").into())),
             Request::Outputs => {
                 let there = (0..self.monitors.len()).filter(|at| !self.monitors[*at].absent);
-                let all = there.map(|at| self.output_told(at));
+                let all = there.map(|at| self.output_told(self.output(at), Some(at)));
+                let off = self
+                    .switched_off()
+                    .iter()
+                    .map(|o| self.output_told(o, None));
+                let all = all.chain(off);
                 let all: HashMap<_, _> = all.map(|o| (o.name.clone(), o)).collect();
                 Ok(Response::Outputs(all))
             }
-            Request::FocusedOutput => Ok(Response::FocusedOutput(Some(
-                self.output_told(self.desk.here()),
-            ))),
+            Request::FocusedOutput => Ok(Response::FocusedOutput(Some({
+                let at = self.desk.here();
+                self.output_told(self.output(at), Some(at))
+            }))),
             Request::Workspaces => Ok(Response::Workspaces(self.workspaces_told())),
             Request::Windows => Ok(Response::Windows(self.windows_told())),
             Request::FocusedWindow => {
@@ -261,29 +267,31 @@ impl State {
 
     // ---- What there is -------------------------------------------------------
 
-    fn output_told(&self, at: usize) -> Output {
-        let output = self.output(at);
+    fn output_told(&self, output: &smithay::output::Output, at: Option<usize>) -> Output {
         let about = output.physical_properties();
-        let mode = output.current_mode();
-        let screen = self.desk.places()[at].screen;
-        let modes = mode.map(|m| Mode {
-            width: m.size.w as u16,
-            height: m.size.h as u16,
-            refresh_rate: m.refresh as u32,
-            is_preferred: true,
-        });
+        let (mode, preferred) = (output.current_mode(), output.preferred_mode());
+        let modes = output.modes();
+        let logical = at.map(|at| self.desk.places()[at].screen);
         Output {
             name: output.name(),
             make: about.make,
             model: about.model,
             serial: None,
-            physical_size: None,
-            current_mode: modes.is_some().then_some(0),
-            modes: modes.into_iter().collect(),
+            physical_size: Some((about.size.w as u32, about.size.h as u32)).filter(|s| s.0 > 0),
+            current_mode: mode.and_then(|mode| modes.iter().position(|m| *m == mode)),
+            modes: modes
+                .iter()
+                .map(|m| Mode {
+                    width: m.size.w as u16,
+                    height: m.size.h as u16,
+                    refresh_rate: m.refresh as u32,
+                    is_preferred: Some(*m) == preferred,
+                })
+                .collect(),
             is_custom_mode: false,
             vrr_supported: false,
             vrr_enabled: false,
-            logical: Some(LogicalOutput {
+            logical: logical.map(|screen| LogicalOutput {
                 x: screen.x as i32,
                 y: screen.y as i32,
                 width: screen.w as u32,

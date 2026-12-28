@@ -5,12 +5,11 @@
 //! keeps is in the settings file, and is read from there with the next start.
 
 use niri_ipc::{
-    ConfiguredMode, ModeToSet, OutputAction, OutputConfigChanged, PositionToSet, ScaleToSet,
-    Transform as TurnToSet,
+    ModeToSet, OutputAction, OutputConfigChanged, PositionToSet, ScaleToSet, Transform as TurnToSet,
 };
-use niwoe_config::{OutputEntry, OutputPositionConfig};
+use niwoe_config::{OutputEntry, OutputModeConfig, OutputPositionConfig};
 use smithay::output::Scale;
-use smithay::utils::{Logical, Point, Size, Transform};
+use smithay::utils::{Logical, Physical, Point, Raw, Size, Transform};
 
 use crate::state::{Screen, State};
 
@@ -55,6 +54,35 @@ fn turn_kept(turn: Option<&str>) -> Transform {
     }
 }
 
+fn mode_asked(mode: &ModeToSet) -> Option<OutputModeConfig> {
+    let ModeToSet::Specific(mode) = mode else {
+        return None;
+    };
+    Some(OutputModeConfig {
+        width: mode.width.into(),
+        height: mode.height.into(),
+        refresh_millihz: mode.refresh.map(|hz| (hz * 1000.0).round() as i32),
+    })
+}
+
+/// A scale that makes things about as large as on other screens, for one the
+/// user has not set. `size` is in millimetres, and often made up.
+fn comfortable(pixels: Size<i32, Physical>, size: Size<i32, Raw>) -> f64 {
+    /// Dots per inch at which nothing is enlarged.
+    const PLAIN: f64 = 110.0;
+    /// Smaller than that nothing fits on the screen.
+    const ROOM: f64 = 720.0;
+    let (w, h) = (f64::from(pixels.w), f64::from(pixels.h));
+    let (mm_w, mm_h) = (f64::from(size.w), f64::from(size.h));
+    if mm_w < 50.0 || mm_h < 50.0 {
+        return 1.0;
+    }
+    let density = w.hypot(h) / (mm_w.hypot(mm_h) / 25.4);
+    let quarters = (density / PLAIN * 4.0).round() / 4.0;
+    let most = (w.min(h) / ROOM * 4.0).floor() / 4.0;
+    quarters.min(most).clamp(1.0, 3.0)
+}
+
 fn usable(scale: f64) -> Option<f64> {
     let stepped = (scale * STEPS).round() / STEPS;
     SCALES.contains(&stepped).then_some(stepped)
@@ -71,6 +99,7 @@ impl State {
         for at in 0..self.monitors.len() {
             let name = self.output(at).name();
             let kept = self.screen_kept(&name).cloned();
+            self.use_mode(&name, kept.as_ref().and_then(|k| k.mode.as_ref()));
             let scale = kept.as_ref().and_then(|k| usable(k.scale));
             let scale = scale.unwrap_or_else(|| self.natural_scale(at));
             let turn = kept.as_ref().map(|k| turn_kept(k.transform.as_deref()));
@@ -111,7 +140,12 @@ impl State {
             OutputAction::Position { position } => {
                 self.try_position(name, position);
             }
-            OutputAction::Mode { mode } if self.is_current(at, &mode) => {}
+            OutputAction::Mode { mode } => {
+                let wanted = mode_asked(&mode);
+                if !self.is_current(at, wanted.as_ref()) && !self.use_mode(name, wanted.as_ref()) {
+                    return Err("the screen does not do that".into());
+                }
+            }
             other => return Err(format!("not possible here: {other:?}")),
         }
         self.lay_out_screens();
@@ -139,20 +173,24 @@ impl State {
         self.look.outputs[at].position = position;
     }
 
-    fn natural_scale(&self, _at: usize) -> f64 {
+    fn natural_scale(&self, at: usize) -> f64 {
         match &self.screen {
+            Screen::Real(_) => {
+                let output = self.output(at);
+                let mode = output.current_mode().map(|mode| mode.size);
+                comfortable(mode.unwrap_or_default(), output.physical_properties().size)
+            }
             Screen::Nested(backend) => backend.scale_factor(),
             Screen::Hidden(_) => 1.0,
         }
     }
 
     /// A window has the size it has, so there is no other mode to choose.
-    fn is_current(&self, at: usize, mode: &ModeToSet) -> bool {
-        let ModeToSet::Specific(ConfiguredMode { width, height, .. }) = *mode else {
-            return true;
-        };
-        let size = self.output(at).current_mode().map(|mode| mode.size);
-        size == Some((i32::from(width), i32::from(height)).into())
+    fn is_current(&self, at: usize, wanted: Option<&OutputModeConfig>) -> bool {
+        let real = matches!(self.screen, Screen::Real(_));
+        let now = self.output(at).current_mode().map(|mode| mode.size);
+        let fits = |w: &OutputModeConfig| now == Some((w.width, w.height).into());
+        !real && wanted.is_none_or(fits)
     }
 
     /// The size of the first screen before it is turned.
@@ -209,6 +247,17 @@ mod tests {
         for wrong in [0.0, -1.0, 100.0, f64::NAN, f64::INFINITY] {
             assert_eq!(usable(wrong), None);
         }
+    }
+
+    #[test]
+    fn a_new_screen_gets_a_comfortable_scale() {
+        let scale = |pixels: (i32, i32), size: (i32, i32)| comfortable(pixels.into(), size.into());
+        // 27 inches with 4K, 24 inches with Full HD, a dense laptop
+        assert_eq!(scale((3840, 2160), (597, 336)), 1.5);
+        assert_eq!(scale((1920, 1080), (531, 299)), 1.0);
+        assert_eq!(scale((2880, 1800), (302, 189)), 2.25);
+        // A virtual machine, and a projector that says nothing
+        assert_eq!(scale((1280, 800), (0, 0)), 1.0);
     }
 
     #[test]

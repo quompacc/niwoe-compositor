@@ -116,6 +116,9 @@ impl Capture {
     }
 }
 
+/// Marks the view of a copy.
+const COPY: u64 = 1 << 63;
+
 impl State {
     /// The screen something is on.
     fn monitor_shown(&self, source: Source) -> Option<usize> {
@@ -205,7 +208,9 @@ impl State {
         if !Rectangle::from_size(size).contains_rect(wanted.part) {
             return Err("it has another size by now".into());
         }
-        let view = self.view(self.monitor_shown(wanted.source).ok_or("it is gone")?);
+        let mut view = self.view(self.monitor_shown(wanted.source).ok_or("it is gone")?);
+        // Or the screen would go on with the blur of the copy
+        view.number |= COPY;
         let pieces = match wanted.source {
             Source::Screen(_) => self.screen_copied(&view, wanted.pointer),
             Source::Window(id) => self.window_copied(&view, id, wanted.pointer),

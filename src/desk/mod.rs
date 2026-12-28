@@ -38,6 +38,9 @@ pub enum Mode {
     Fullscreen,
 }
 
+/// The number of a screen, all of it, and where the window lay.
+type Home = (u64, (Rect, Rect));
+
 #[derive(Debug, Clone)]
 pub struct Win {
     pub id: Id,
@@ -48,7 +51,7 @@ pub struct Win {
     /// The screen it is on.
     place: usize,
     /// Where it goes back to, once that screen is there again.
-    home: Option<u64>,
+    home: Option<Home>,
     space: usize,
     /// The workspace it was on before.
     before: usize,

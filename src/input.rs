@@ -4,15 +4,17 @@ use niwoe_scene::window::Button as Own;
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
     InputTime, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
+    PointerMotionEvent as _,
 };
 use smithay::desktop::WindowSurfaceType;
-use smithay::input::keyboard::{FilterResult, Keysym, ModifiersState, keysyms};
+use smithay::input::keyboard::{FilterResult, ModifiersState};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 
 use crate::desk::{Edges, Id, Mode, SPACES};
 use crate::hud::{Button, Target};
+use crate::keys::{Command, command};
 use crate::state::{Held, Screen, State};
 
 pub const LEFT: u32 = 0x110;
@@ -21,54 +23,12 @@ pub const RIGHT: u32 = 0x111;
 /// The step of the keys for width, as part of the desk.
 const STEP: f64 = 0.05;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Command {
-    Close,
-    Fill,
-    Fullscreen,
-    Minimize,
-    Push(i32, i32),
-    Widen(bool),
-    Next,
-    Arrange,
-    GoTo(usize),
-    Send(usize),
-    Terminal,
-    Lock,
-    Quit,
-}
-
-/// The command of a key pressed together with the modifier.
-fn command(key: Keysym, shift: bool) -> Option<Command> {
-    use keysyms as k;
-    Some(match key.raw() {
-        k::KEY_q => Command::Close,
-        k::KEY_f if shift => Command::Fullscreen,
-        k::KEY_f => Command::Fill,
-        k::KEY_m => Command::Minimize,
-        k::KEY_Left => Command::Push(-1, 0),
-        k::KEY_Right => Command::Push(1, 0),
-        k::KEY_Up => Command::Push(0, -1),
-        k::KEY_Down => Command::Push(0, 1),
-        k::KEY_plus => Command::Widen(true),
-        k::KEY_minus => Command::Widen(false),
-        k::KEY_Tab => Command::Next,
-        k::KEY_t => Command::Arrange,
-        k::KEY_Return => Command::Terminal,
-        k::KEY_l => Command::Lock,
-        k::KEY_e if shift => Command::Quit,
-        n @ k::KEY_1..=k::KEY_9 if shift => Command::Send((n - k::KEY_1) as usize),
-        n @ k::KEY_1..=k::KEY_9 => Command::GoTo((n - k::KEY_1) as usize),
-        _ => return None,
-    })
-}
-
 impl State {
     /// In a window on another desktop the Super key belongs to that one.
     fn is_command(&self, keys: &ModifiersState) -> bool {
         match self.screen {
             Screen::Nested(_) => keys.alt,
-            Screen::Hidden(_) => keys.logo,
+            Screen::Hidden(_) | Screen::Real(_) => keys.logo,
         }
     }
 
@@ -79,8 +39,22 @@ impl State {
                 self.key(event.key_code(), event.state(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let at = event.position_transformed(self.unturned());
-                self.pointer_to(self.turned(at), event.time());
+                let at = match self.screen {
+                    // It means all screens together
+                    Screen::Real(_) => {
+                        let all = self.whole_desk();
+                        event.position_transformed(all.size) + all.loc.to_f64()
+                    }
+                    _ => self.turned(event.position_transformed(self.unturned())),
+                };
+                self.pointer_to(self.on_screen(at), event.time());
+            }
+            InputEvent::PointerMotion { event } => {
+                let Some(pointer) = self.seat.get_pointer() else {
+                    return;
+                };
+                let at = pointer.current_location() + event.delta();
+                self.pointer_to(self.on_screen(at), event.time());
             }
             InputEvent::PointerButton { event } => {
                 self.button(event.button_code(), event.state(), event.time());
@@ -98,31 +72,38 @@ impl State {
         };
         let serial = SERIAL_COUNTER.next_serial();
         let found = keyboard.input(self, code, pressed, serial, time, |state, keys, sym| {
-            let ours = !state.lock.is_closed() && state.is_command(keys);
-            if pressed != KeyState::Pressed || !ours {
+            if pressed != KeyState::Pressed {
                 return FilterResult::Forward;
             }
-            // The key itself: with Shift the 1 would be an exclamation mark
-            let raw = sym.raw_latin_sym_or_raw_current_sym();
-            match raw.and_then(|key| command(key, keys.shift)) {
-                Some(command) => FilterResult::Intercept(command),
-                None => FilterResult::Forward,
+            let ours = state.is_command(keys);
+            match command(&sym, keys, ours) {
+                Some(command) if command.when_locked() || !state.lock.is_closed() => {
+                    FilterResult::Intercept(command)
+                }
+                _ => FilterResult::Forward,
             }
         });
+        self.stop_repeat();
         if let Some(command) = found {
             self.run(command);
+            if command.repeats() {
+                self.repeat(command);
+            }
         }
     }
 
-    fn run(&mut self, command: Command) {
+    pub fn run(&mut self, command: Command) {
+        match command {
+            Command::Console(number) => return self.go_to_console(number),
+            Command::Start(line) | Command::Media(line) => return self.spawn(line),
+            _ => {}
+        }
         self.on_layer = None;
         let desk = &mut self.desk;
         match (command, desk.focus()) {
             (Command::GoTo(space), _) if space < SPACES => desk.go_to(space),
             (Command::Next, _) => desk.next(),
             (Command::Arrange, _) => desk.toggle_arranged(),
-            (Command::Terminal, _) => self.spawn("kitty"),
-            (Command::Lock, _) => self.spawn("niwoe-lock"),
             (Command::Quit, _) => self.signal.stop(),
             (Command::Close, Some(id)) => self.close(id),
             (Command::Fill, Some(id)) => desk.toggle_fill(id),

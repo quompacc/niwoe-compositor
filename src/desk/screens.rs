@@ -32,8 +32,20 @@ impl Place {
 }
 
 impl Win {
-    /// Lie on `to` as it lay on `from`, with something of it in reach.
+    /// Lie on `to` as it lay on `from`, all of it if that is possible: what
+    /// was visible on a large screen has to be on a small one too.
     fn shift(&mut self, from: &Rect, to: &Place) {
+        let same = (from.w, from.h) == (to.screen.w, to.screen.h);
+        self.shift_in_reach(from, to);
+        let (free, room) = (&mut self.free, &to.room);
+        if !same {
+            free.x = free.x.min(room.right() - free.w).max(room.x);
+            free.y = free.y.min(room.bottom() - free.h).max(room.y);
+        }
+    }
+
+    /// The same, but it may hang over the edge as before.
+    fn shift_in_reach(&mut self, from: &Rect, to: &Place) {
         let (free, room) = (&mut self.free, &to.room);
         free.x += to.screen.x - from.x;
         free.y += to.screen.y - from.y;
@@ -78,12 +90,15 @@ impl Desk {
         let index = |number| self.places.iter().position(|p| p.number == number);
         for win in &mut self.windows {
             let old = &before[win.place];
-            if let Some(place) = win.home.and_then(index) {
-                (win.place, win.home) = (place, None);
+            let back = win.home.and_then(|(number, r)| Some((index(number)?, r)));
+            if let Some((place, (from, free))) = back {
+                (win.place, win.home, win.free) = (place, None, free);
+                win.shift(&from, &self.places[place]);
+                continue;
             } else if let Some(place) = index(old.number) {
                 win.place = place;
             } else {
-                win.home.get_or_insert(old.number);
+                win.home.get_or_insert((old.number, (old.screen, win.free)));
                 win.place = 0;
             }
             win.shift(&old.screen, &self.places[win.place]);

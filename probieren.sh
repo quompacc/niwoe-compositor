@@ -35,7 +35,7 @@ vorlage /etc/niwoe/kitty/kitty.conf kitty/kitty.conf
 # Wer in der Probe was freigibt: siehe die beiden Dateien. Ohne das Paket xdg-desktop-portal-wlr gibt es
 # hier keine Bildschirmfreigabe, alles andere geht.
 mkdir -p "$heim/.config/xdg-desktop-portal" "$heim/.config/xdg-desktop-portal-wlr"
-cp system/niwoe-portals.conf "$heim/.config/xdg-desktop-portal/niwoe-portals.conf"
+cp system/xdg/xdg-desktop-portal/niwoe-portals.conf "$heim/.config/xdg-desktop-portal/niwoe-portals.conf"
 cp system/xdg-desktop-portal-wlr.conf "$heim/.config/xdg-desktop-portal-wlr/NIWOE"
 
 # Firefox zeigt nur die Fensterknöpfe, die GTK vorgibt, und das ist sonst allein das Schließen.

@@ -160,5 +160,6 @@ fn draw(state: &mut State, at: usize, file: Option<&str>) -> Fallible {
     }
     drop(target);
     state.shown(at);
+    state.lock_shown(at);
     Ok(())
 }

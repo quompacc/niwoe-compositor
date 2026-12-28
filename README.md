@@ -2,7 +2,19 @@
 
 Der eigene Kompositor von NIWOE, in Rust auf [Smithay](https://github.com/Smithay/smithay). Er soll niri ablösen.
 
-**Stand: Probe.** Er läuft in einem Fenster auf einem anderen Desktop, noch nicht als eigene Sitzung.
+**Stand: Probe.** Er läuft in einem Fenster auf einem anderen Desktop, und als eigene Sitzung ohne niri. Die
+Sitzung ist in einer virtuellen Maschine mit zwei 4K-Bildschirmen geprüft, auf echter Hardware noch nicht.
+
+## Als eigene Sitzung
+
+Im Desktop abmelden, `Strg+Alt+F2`, anmelden, dann
+
+    exec ~/Projekte/niwoe-compositor/sitzung.sh
+
+Es gelten die eigenen Einstellungen und Dateien, installiert wird nichts. Beenden mit `Super+Umschalt+E`, zurück zur
+Anmeldung mit `Strg+Alt+F1`. Protokoll: `~/.local/state/niwoe/kompositor.log`. Die Befehlstaste ist `Super`.
+
+## Im Fenster
 
     ./probieren.sh [Programm …]
 
@@ -22,11 +34,21 @@ Im Probefenster ist `Alt` die Befehlstaste, weil `Super` dem Desktop außen geh�
 | | `T` | Fenster nebeneinander anordnen oder frei |
 | | `1`–`9`, mit Umschalt | Arbeitsfläche wechseln, Fenster dorthin schicken |
 | Schloss im Startmenü | `L` | sperren |
+| Startmenü, Leiste | `Leertaste`, `I`, `S`, `N`, `B`, `E`, Strg+`V` | Startmenü, Einstellungen, Seitenleiste, Meldungen, Browser, Dateien, Zwischenablage |
 | | `Tab`, `Enter`, Umschalt+`F`, Umschalt+`E` | nächstes Fenster, Terminal, Vollbild, beenden |
 
 Regeln, die immer gelten: Ein Fenster öffnet dort, wo man ist. Kein Fenster wandert wegen eines anderen. Was mit den
 Tasten geht, geht auch mit der Maus; noch ohne Maus: Anordnen. Programme mit eigenen Fensterknöpfen (Firefox) bekommen
 unsere nicht dazu.
+
+Ohne Befehlstaste: `Druck` für das Bildschirmfoto, `Alt+Leertaste` für die Suche, die Tasten für Ton, Helligkeit und
+Musik (auch gesperrt) und `Strg+Alt+F1` bis `F12` für die Konsolen.
+
+## Mehrere Bildschirme
+
+Eine Arbeitsfläche geht über alle Bildschirme und wird gemeinsam gewechselt, wie in KDE; so rechnet auch die Leiste.
+Jeder hat seinen eigenen Maßstab. Ein Fenster gehört zu einem Bildschirm und darf auf zweien liegen. Wird seiner
+abgesteckt, rückt es ganz sichtbar auf den ersten und kehrt an seinen Platz zurück, sobald der Bildschirm wieder da ist.
 
 ## Aufbau
 
@@ -43,12 +65,18 @@ unsere nicht dazu.
   ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
 - `layers.rs`: Leiste, Startmenü, Hintergrundbild und Meldungen der Shell.
 - `lock.rs`: die Sperre. Ab der Anfrage bekommt nur noch der Sperrbildschirm (`niwoe-lock`) Tasten und Klicks. Stürzt er
-  ab, bleibt gesperrt, und ein neuer darf übernehmen. In der eigenen Sitzung kommt „gesperrt“ erst, wenn jeder Bildschirm das Bild zeigt.
+  ab, bleibt gesperrt, und ein neuer darf übernehmen. „Gesperrt“ kommt erst, wenn jeder Bildschirm die Fenster nicht mehr zeigt.
 - `capture/`: Bilder für andere. `mod.rs` macht die Kopie, einmal für beide Protokolle: `wlr.rs` für Bildschirmfoto und
   Aufnahme, `ext.rs` für die Freigabe. Wer zusieht, bekommt ein Bild, sobald sich etwas ändert, sonst nichts.
   Gesperrt zeigt der Bildschirm nur die Sperre, und Fenster werden nicht kopiert.
 - `cursor.rs`: der Mauszeiger, wo ihn kein anderer Desktop zeichnet.
 - `ipc.rs`: spricht mit der Shell so wie niri; Unbekanntes wird abgelehnt.
+- `monitors.rs`, `desk/screens.rs`: mehrere Bildschirme.
+- `real/`: die eigene Sitzung. Grafikkarte, Bildschirme mit ihren Auflösungen, Maus und Tastatur, Wechsel der Konsole.
+  Gezeichnet wird im Takt des Bildschirms, und nur bei Änderungen. Es wird eine Grafikkarte benutzt: die, mit der der
+  Rechner startet.
+- `fences.rs`: übernimmt ein Bild erst, wenn die Grafikkarte damit fertig ist.
+- `keys.rs`: welche Taste was tut.
 - `nested.rs`: im Fenster. `probe.rs`: ohne Bildschirm nach Skript, mit echten Programmen und Bildern.
 
 ## Bildschirm freigeben
@@ -56,8 +84,8 @@ unsere nicht dazu.
 Ein Programm fragt das Portal, das Portal (`xdg-desktop-portal-wlr`) fragt `niwoe-screenshot --share`, und dort wählt
 man Bildschirm oder Fenster. Solange jemand zusieht, steht „Freigegeben“ in der Leiste; ein Klick darauf beendet es.
 Ohne diese Wahl sieht kein Programm aus einem Sandkasten (Flatpak) den Bildschirm, die Fensterliste oder den Verlauf
-der Zwischenablage. Die Einstellungen dafür liegen in `system/`; die eigene Sitzung muss sie einrichten und dem Bus wie
-`system/probe.sh` sagen, welcher Bildschirm gemeint ist.
+der Zwischenablage. Die Einstellungen dafür liegen in `system/`; `system/start.sh` und `system/probe.sh` sagen
+dem Bus, welcher Bildschirm gemeint ist.
 
 ## Neben niri
 
@@ -67,7 +95,7 @@ Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als
 
 ## Bis er niri ablöst
 
-1. Eigene Sitzung: Bildschirme, Grafikkarte, Maus und Tastatur direkt; mehrere Bildschirme. Erst dort wirken
-   Zeigertempo, Touchpad, Auflösung und Anordnung, weil im Fenster der Desktop außen darüber bestimmt.
+1. Eigene Sitzung auf echter Hardware (NVIDIA) prüfen, dann als Paket mit Auswahl bei der Anmeldung. Bildschirm
+   spiegeln; mehrere Grafikkarten; variable Bildrate.
 2. X11-Programme, Eingabemethoden, Spiele (Mauszeiger festhalten).
 3. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.

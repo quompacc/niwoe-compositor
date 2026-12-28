@@ -5,6 +5,7 @@ use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{PopupKind, find_popup_root_surface, get_popup_toplevel_coords};
 use smithay::input::dnd::{DnDGrab, DndGrabHandler, GrabType, Source};
+use smithay::input::keyboard::LedState;
 use smithay::input::pointer::{CursorImageStatus, Focus};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as Decoration;
@@ -53,6 +54,10 @@ impl CompositorHandler for State {
     fn client_compositor_state<'a>(&self, client: &'a WlClient) -> &'a CompositorClientState {
         // Every client is inserted with this data
         &client.get_data::<Client>().expect("our client").compositor
+    }
+
+    fn new_surface(&mut self, surface: &WlSurface) {
+        crate::fences::watch(surface);
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -258,6 +263,10 @@ impl SeatHandler for State {
         self.cursor = image;
         self.dirty = true;
         self.show_cursor();
+    }
+
+    fn led_state_changed(&mut self, _: &Seat<Self>, lights: LedState) {
+        self.show_lights(lights);
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {

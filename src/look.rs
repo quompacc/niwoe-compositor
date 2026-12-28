@@ -30,12 +30,23 @@ pub struct Keyboard {
     pub rate: i32,
 }
 
+/// How mouse and touchpad are set. `None` leaves it to the device.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pointing {
+    /// From -1 to 1.
+    pub mouse_speed: Option<f64>,
+    pub touchpad_speed: Option<f64>,
+    pub tap: Option<bool>,
+    pub natural_scroll: Option<bool>,
+}
+
 pub struct Look {
     pub palette: Palette,
     /// Between windows side by side.
     pub gap: f64,
     pub cursor: CursorConfig,
     pub keyboard: Keyboard,
+    pub pointing: Pointing,
     /// The screens as the user set them.
     pub outputs: Vec<OutputEntry>,
 }
@@ -79,6 +90,12 @@ impl Look {
             palette: style.palette,
             gap: gap.into(),
             cursor: config.cursor.clone().unwrap_or_default(),
+            pointing: Pointing {
+                mouse_speed: input.mouse_speed,
+                touchpad_speed: input.touchpad_speed,
+                tap: input.touchpad_tap,
+                natural_scroll: input.touchpad_natural_scroll,
+            },
             keyboard: Keyboard {
                 delay: input.repeat_delay.unwrap_or(REPEAT_DELAY).min(5_000) as i32,
                 rate: input.repeat_rate.unwrap_or(REPEAT_RATE).min(200) as i32,
