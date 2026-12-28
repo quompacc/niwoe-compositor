@@ -17,7 +17,9 @@ use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
 };
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
+use smithay::utils::{Logical, Point};
 use smithay::wayland::background_effect::BackgroundEffectState;
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
@@ -26,6 +28,8 @@ use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::pointer_constraints::PointerConstraintsState;
+use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource, SecurityContextState,
 };
@@ -53,6 +57,7 @@ use crate::look::Look;
 use crate::monitors::Monitor;
 use crate::real::Real;
 use crate::windows::Known;
+use crate::x11::X11;
 
 /// Where the picture goes.
 pub enum Screen {
@@ -118,6 +123,11 @@ pub struct State {
     pub asleep: bool,
     /// The key held down, if it does something again and again.
     pub repeating: Option<RegistrationToken>,
+    /// Where a program that holds the pointer wants it afterwards.
+    pub pointer_hint: Option<(WlSurface, Point<f64, Logical>)>,
+    /// The keyboard went to another window.
+    pub focus_left: bool,
+    pub x11: Option<X11>,
 
     pub seat: Seat<Self>,
     pub protocols: Protocols,
@@ -149,6 +159,8 @@ pub struct Protocols {
     _scale: FractionalScaleManagerState,
     _cursor: CursorShapeManagerState,
     _glass: BackgroundEffectState,
+    _hold: PointerConstraintsState,
+    _relative: RelativePointerManagerState,
     _sandboxes: SecurityContextState,
 }
 
@@ -214,6 +226,8 @@ impl State {
             _scale: FractionalScaleManagerState::new::<Self>(&dh),
             _cursor: CursorShapeManagerState::new::<Self>(&dh),
             _glass: BackgroundEffectState::new::<Self>(&dh),
+            _hold: PointerConstraintsState::new::<Self>(&dh),
+            _relative: RelativePointerManagerState::new::<Self>(&dh),
             _sandboxes: SecurityContextState::new::<Self, _>(&dh, is_trusted),
         };
 
@@ -249,6 +263,9 @@ impl State {
             dirty: true,
             asleep: false,
             repeating: None,
+            pointer_hint: None,
+            focus_left: false,
+            x11: None,
             seat,
             protocols,
         };
@@ -285,9 +302,13 @@ impl State {
             layout: &chosen.layout,
             ..XkbConfig::default()
         };
+        // Num Lock stays as it is
+        let locks = keyboard.modifier_state();
         if let Err(error) = keyboard.set_xkb_config(self, keys) {
             tracing::warn!("no keyboard layout {}: {error}", chosen.layout);
         }
+        keyboard.set_modifier_state(locks);
+        self.show_lights(keyboard.led_state());
         keyboard.change_repeat_info(chosen.rate, chosen.delay);
     }
 
@@ -295,15 +316,19 @@ impl State {
     pub fn spawn(&self, line: &str) {
         let mut words = line.split_whitespace();
         let Some(program) = words.next() else { return };
-        let child = std::process::Command::new(program)
+        let mut command = std::process::Command::new(program);
+        command
             .args(words)
             .env("WAYLAND_DISPLAY", &self.socket)
             .env("NIRI_SOCKET", self.ipc.path())
             .env("XCURSOR_THEME", &self.look.cursor.theme)
             .env("XCURSOR_SIZE", self.look.cursor.size.to_string())
-            .env_remove("DISPLAY")
-            .env_remove("XDG_ACTIVATION_TOKEN")
-            .spawn();
+            .env_remove("XDG_ACTIVATION_TOKEN");
+        match &self.x11 {
+            Some(x11) => command.env("DISPLAY", &x11.display),
+            None => command.env_remove("DISPLAY"),
+        };
+        let child = command.spawn();
         match child {
             // Someone has to wait for it, or it stays behind as a zombie
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),

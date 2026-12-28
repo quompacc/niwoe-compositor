@@ -24,7 +24,6 @@ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportN
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::output::OutputHandler;
-use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
@@ -273,6 +272,7 @@ impl SeatHandler for State {
         let client = focused.and_then(|s| self.display.get_client(s.id()).ok());
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
+        self.focus_left = true;
     }
 }
 
@@ -393,7 +393,6 @@ impl WaylandDndGrabHandler for State {
 }
 
 impl OutputHandler for State {}
-impl PointerConstraintsHandler for State {}
 impl TabletSeatHandler for State {
     type ToolFocus = WlSurface;
 }

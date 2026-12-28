@@ -7,12 +7,15 @@ Sitzung ist in einer virtuellen Maschine mit zwei 4K-Bildschirmen geprüft, auf 
 
 ## Als eigene Sitzung
 
-Im Desktop abmelden (Startmenü, unten; nur wegschalten genügt nicht), `Strg+Alt+F2`, anmelden, dann
+Als Paket `niwoe-compositor` neben niri. Es wird mit den Paketen der Leiste gebaut:
 
-    exec ~/Projekte/niwoe-compositor/sitzung.sh
+    NIWOE_COMPOSITOR=../niwoe-compositor packaging/build.sh     # in niwoe-shell-leiste
 
-Es gelten die eigenen Einstellungen und Dateien, installiert wird nichts. Beenden mit `Super+Umschalt+E`, zurück zur
-Anmeldung mit `Strg+Alt+F1`. Protokoll: `~/.local/state/niwoe/kompositor.log`. Die Befehlstaste ist `Super`.
+Ist es installiert, steht unten im Anmeldebildschirm „NIWOE mit niri“; ein Klick oder `←`/`→` wechselt zu „NIWOE“.
+Jeder Benutzer hat seine eigene Wahl. Beenden mit `Super+Umschalt+E`. Protokoll:
+`~/.local/state/niwoe/compositor.log`. Die Befehlstaste ist `Super`.
+
+X11-Programme laufen über `xwayland-satellite`, das erst mit dem ersten solchen Programm startet.
 
 ## Im Fenster
 
@@ -97,5 +100,5 @@ Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als
 
 1. Eigene Sitzung auf echter Hardware (NVIDIA) prüfen, dann als Paket mit Auswahl bei der Anmeldung. Bildschirm
    spiegeln; mehrere Grafikkarten; variable Bildrate.
-2. X11-Programme, Eingabemethoden, Spiele (Mauszeiger festhalten).
+2. Eingabemethoden.
 3. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.

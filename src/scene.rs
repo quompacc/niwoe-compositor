@@ -206,6 +206,10 @@ impl State {
         self.spread_dirt();
         self.popups.cleanup();
         self.check_lock();
+        if std::mem::take(&mut self.focus_left) {
+            self.end_hold();
+            self.let_hold();
+        }
         self.check_capture();
         self.tell();
         let _ = self.display.flush_clients();

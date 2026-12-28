@@ -11,6 +11,7 @@ mod desk;
 mod fences;
 mod glass;
 mod handlers;
+mod hold;
 mod hud;
 mod input;
 mod ipc;
@@ -27,6 +28,7 @@ mod scene;
 mod screen;
 mod state;
 mod windows;
+mod x11;
 
 /// What is told if nobody asks for more. The two of Smithay warn about what
 /// is as it should be: elogind makes us master of the graphics card, and a

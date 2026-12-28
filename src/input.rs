@@ -50,11 +50,7 @@ impl State {
                 self.pointer_to(self.on_screen(at), event.time());
             }
             InputEvent::PointerMotion { event } => {
-                let Some(pointer) = self.seat.get_pointer() else {
-                    return;
-                };
-                let at = pointer.current_location() + event.delta();
-                self.pointer_to(self.on_screen(at), event.time());
+                self.mouse_moved(event.delta(), event.delta_unaccel(), event.time());
             }
             InputEvent::PointerButton { event } => {
                 self.button(event.button_code(), event.state(), event.time());
@@ -161,6 +157,7 @@ impl State {
         };
         pointer.motion(self, focus, &event);
         pointer.frame(self);
+        self.let_hold();
         self.dirty = true;
     }
 
@@ -176,7 +173,7 @@ impl State {
     }
 
     /// The surface of the topmost window under a point, menus first.
-    fn surface_at(&self, at: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+    pub fn surface_at(&self, at: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         self.popup_at(at).or_else(|| {
             let (window, place) = self.space.element_under(at)?;
             let (surface, offset) =

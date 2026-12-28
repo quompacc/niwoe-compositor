@@ -111,6 +111,8 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn Error>> {
     let main = state.desk.places()[state.main_screen()].screen;
     let middle = (main.x + main.w / 2.0, main.y + main.h / 2.0);
     state.pointer_to(middle.into(), smithay::backend::input::InputTime::now());
+    state.open_x11();
+    state.light_numbers();
     tracing::info!("programs connect to {}", state.socket);
     for program in programs {
         state.spawn(program);

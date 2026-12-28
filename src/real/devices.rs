@@ -34,6 +34,17 @@ impl State {
         }
     }
 
+    /// The number pad types numbers from the start.
+    pub(super) fn light_numbers(&mut self) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let mut keys = keyboard.modifier_state();
+        keys.num_lock = true;
+        keyboard.set_modifier_state(keys);
+        self.show_lights(keyboard.led_state());
+    }
+
     /// Caps Lock and its like on every keyboard.
     pub fn show_lights(&mut self, lights: LedState) {
         if let Some(real) = self.real() {
