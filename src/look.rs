@@ -2,7 +2,7 @@
 //! things are square ("Kompakt") or round ("Schwebend"). Measures and
 //! drawing come from the crates all NIWOE programs share.
 
-use niwoe_config::NiwoeConfig;
+use niwoe_config::{CursorConfig, NiwoeConfig};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
 use niwoe_tokens::{Color, Palette, Spacing, Taskbar, corners};
@@ -18,6 +18,7 @@ pub struct Look {
     pub palette: Palette,
     /// Between windows side by side.
     pub gap: f64,
+    pub cursor: CursorConfig,
     /// A name of xkb, empty for the system's.
     pub keyboard: String,
 }
@@ -44,6 +45,7 @@ impl Look {
         Self {
             palette: style.palette,
             gap: gap.into(),
+            cursor: config.cursor.clone().unwrap_or_default(),
             keyboard: keyboard_layout().unwrap_or_default(),
         }
     }

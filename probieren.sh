@@ -32,6 +32,12 @@ vorlage() {
 vorlage /etc/niwoe/niri/config.kdl niri/config.kdl
 vorlage /etc/niwoe/kitty/kitty.conf kitty/kitty.conf
 
+# Wer in der Probe was freigibt: siehe die beiden Dateien. Ohne das Paket xdg-desktop-portal-wlr gibt es
+# hier keine Bildschirmfreigabe, alles andere geht.
+mkdir -p "$heim/.config/xdg-desktop-portal" "$heim/.config/xdg-desktop-portal-wlr"
+cp system/niwoe-portals.conf "$heim/.config/xdg-desktop-portal/niwoe-portals.conf"
+cp system/xdg-desktop-portal-wlr.conf "$heim/.config/xdg-desktop-portal-wlr/NIWOE"
+
 # Firefox zeigt nur die Fensterknöpfe, die GTK vorgibt, und das ist sonst allein das Schließen.
 schemas=/usr/share/glib-2.0/schemas
 cp "$schemas/org.gnome.desktop.enums.xml" "$eigen/schemas/" &&
@@ -60,7 +66,8 @@ env -u NIRI_SOCKET -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u GTK_USE_PORTAL \
     WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:?}" \
     DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nicht-erreichbar \
     GSETTINGS_SCHEMA_DIR="$eigen/schemas" \
-    dbus-run-session target/fest/release/niwoe-compositor niwoe-shell "$@" >"$protokoll" 2>&1
+    XDG_CURRENT_DESKTOP=NIWOE XDG_SESSION_TYPE=wayland XDPW_PERSIST_MODE=transient \
+    dbus-run-session target/fest/release/niwoe-compositor system/probe.sh "$@" >"$protokoll" 2>&1
 ende=$?
 grep -E '(WARN|ERROR).*niwoe_compositor' "$protokoll"
 exit $ende

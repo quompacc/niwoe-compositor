@@ -33,9 +33,7 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let output = output("nested");
     let first = mode(backend.window_size());
     let scale = Scale::Fractional(backend.scale_factor());
-    // The window's picture stands on its head
-    let turned = Some(Transform::Flipped180);
-    output.change_current_state(Some(first), turned, Some(scale), Some((0, 0).into()));
+    output.change_current_state(Some(first), None, Some(scale), Some((0, 0).into()));
     output.set_preferred(first);
     let mut canvas = Canvas {
         damage: OutputDamageTracker::from_output(&output),
@@ -107,7 +105,8 @@ impl Canvas {
         drop(target);
         {
             let (renderer, mut window) = backend.bind()?;
-            let mut frame = renderer.render(&mut window, size, Transform::Normal)?;
+            // The window's picture stands on its head
+            let mut frame = renderer.render(&mut window, size, Transform::Flipped180)?;
             // Without a window some drivers (NVIDIA) switch drawing to it off,
             // and do not switch it on again with the next one
             // SAFETY: the array lives as long as the call

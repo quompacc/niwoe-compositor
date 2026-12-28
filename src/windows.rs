@@ -5,6 +5,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::Sta
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{IsAlive, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData};
 
 use crate::desk::{Edges, Id, Mode};
@@ -25,12 +26,25 @@ pub struct Known {
     pub ours: bool,
     /// It is translucent all over.
     pub glass: bool,
+    /// Its entry in the list others choose a window from.
+    pub listed: Option<ForeignToplevelHandle>,
 }
 
 impl Known {
     pub fn toplevel(&self) -> &ToplevelSurface {
         // Only Wayland windows are ever added
         self.window.toplevel().expect("a Wayland window")
+    }
+}
+
+impl Known {
+    /// Its title and the name of its program.
+    pub fn names(&self) -> (Option<String>, Option<String>) {
+        with_states(self.toplevel().wl_surface(), |states| {
+            let data = states.data_map.get::<XdgToplevelSurfaceData>();
+            let data = data.and_then(|d| d.lock().ok());
+            data.map_or((None, None), |d| (d.title.clone(), d.app_id.clone()))
+        })
     }
 }
 
@@ -50,6 +64,7 @@ impl State {
             bare: false,
             ours: false,
             glass: false,
+            listed: None,
         };
         self.windows.insert(self.last_id, known);
     }
@@ -57,6 +72,9 @@ impl State {
     pub fn remove(&mut self, id: Id) {
         if let Some(known) = self.windows.remove(&id) {
             self.space.unmap_elem(&known.window);
+            if let Some(listed) = &known.listed {
+                self.capture.list.remove_toplevel(listed);
+            }
         }
         let holds = match &self.held {
             Some(Held::Window(held)) => held.id == id,
@@ -111,6 +129,7 @@ impl State {
                 known.ours = app.as_ref().is_some_and(|a| a.starts_with("org.niwoe."));
                 known.glass = app.is_some_and(|app| is_silent_glass(&app));
             }
+            self.list_window(id);
         } else if self.held.is_none() {
             // Only an answer to the size it has now counts, not a late
             // picture in an old one
@@ -122,6 +141,30 @@ impl State {
         }
         self.desk.set_least(id, (least.w.into(), least.h.into()));
         self.arrange();
+    }
+
+    /// Others may choose it now, under a name that says its number.
+    fn list_window(&mut self, id: Id) {
+        let name = format!("{}-{id}", std::process::id());
+        let list = &mut self.capture.list;
+        let listed = list.new_toplevel_with_identifier::<Self>("", "", name);
+        if let Some(known) = self.windows.get_mut(&id) {
+            known.listed = Some(listed);
+        }
+        self.name_window(id);
+    }
+
+    /// It says what it is called, or calls itself something else.
+    pub fn name_window(&self, id: Id) {
+        let Some(known) = self.windows.get(&id) else {
+            return;
+        };
+        if let Some(listed) = &known.listed {
+            let (title, app) = known.names();
+            listed.send_title(&title.unwrap_or_default());
+            listed.send_app_id(&app.unwrap_or_default());
+            listed.send_done();
+        }
     }
 
     /// Give every window the place, size and state it has on the desk.

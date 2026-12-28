@@ -96,6 +96,16 @@ impl XdgShellHandler for State {
         }
     }
 
+    fn title_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.id_of(surface.wl_surface()) {
+            self.name_window(id);
+        }
+    }
+
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.title_changed(surface);
+    }
+
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
         self.keep_on_screen(&surface);
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));

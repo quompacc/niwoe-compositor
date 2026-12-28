@@ -23,6 +23,9 @@ use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::security_context::{
+    SecurityContext, SecurityContextHandler, SecurityContextListenerSource, SecurityContextState,
+};
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::ext_data_control;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
@@ -36,6 +39,8 @@ use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 
+use crate::capture::Capture;
+use crate::cursor::Drawn;
 use crate::desk::{Desk, Id, Moving, Rect, Resizing};
 use crate::glass::Glass;
 use crate::hud::Hud;
@@ -92,6 +97,10 @@ pub struct State {
     pub lock: Lock,
     pub ipc: Ipc,
     pub cursor: CursorImageStatus,
+    pub drawn_cursor: Option<Drawn>,
+    pub capture: Capture,
+    /// The device programs should draw with.
+    pub node: Option<u64>,
     /// Something to be seen changed since the last picture.
     pub dirty: bool,
 
@@ -123,6 +132,7 @@ pub struct Protocols {
     _scale: FractionalScaleManagerState,
     _cursor: CursorShapeManagerState,
     _glass: BackgroundEffectState,
+    _sandboxes: SecurityContextState,
 }
 
 impl State {
@@ -161,17 +171,17 @@ impl State {
 
         let primary = PrimarySelectionState::new::<Self>(&dh);
         let protocols = Protocols {
-            layers: WlrLayerShellState::new::<Self>(&dh),
-            lock: SessionLockManagerState::new::<Self, _>(&dh, |_| true),
+            layers: WlrLayerShellState::new_with_filter::<Self, _>(&dh, is_trusted),
+            lock: SessionLockManagerState::new::<Self, _>(&dh, is_trusted),
             clipboard: ext_data_control::DataControlState::new::<Self, _>(
                 &dh,
                 Some(&primary),
-                |_| true,
+                is_trusted,
             ),
             old_clipboard: wlr_data_control::DataControlState::new::<Self, _>(
                 &dh,
                 Some(&primary),
-                |_| true,
+                is_trusted,
             ),
             idle: IdleNotifierState::new(&dh, event_loop.handle()),
             compositor: CompositorState::new::<Self>(&dh),
@@ -188,9 +198,11 @@ impl State {
             _scale: FractionalScaleManagerState::new::<Self>(&dh),
             _cursor: CursorShapeManagerState::new::<Self>(&dh),
             _glass: BackgroundEffectState::new::<Self>(&dh),
+            _sandboxes: SecurityContextState::new::<Self, _>(&dh, is_trusted),
         };
 
         let glass = Glass::new(screen.renderer());
+        let capture = Capture::new(&dh);
         let mut space = Space::default();
         space.map_output(&output, (0, 0));
         let socket = listen(display, event_loop)?;
@@ -216,6 +228,9 @@ impl State {
             lock: Lock::default(),
             ipc,
             cursor: CursorImageStatus::default_named(),
+            drawn_cursor: None,
+            capture,
+            node,
             dirty: true,
             seat,
             protocols,
@@ -248,6 +263,7 @@ impl State {
     pub fn set_look(&mut self, look: Look) {
         self.look = look;
         self.hud.forget();
+        self.drawn_cursor = None;
         self.desk.set_gap(self.look.gap);
         self.arrange();
     }
@@ -290,10 +306,7 @@ fn listen(
     event_loop
         .handle()
         .insert_source(socket, |stream, _, state| {
-            let data = Arc::new(Client::default());
-            if let Err(error) = state.display.insert_client(stream, data) {
-                tracing::warn!("a program could not connect: {error}");
-            }
+            state.take_program(stream, Client::default());
         })?;
     let source = Generic::new(display, Interest::READ, Mode::Level);
     event_loop
@@ -310,6 +323,40 @@ fn listen(
 #[derive(Default)]
 pub struct Client {
     pub compositor: CompositorClientState,
+    /// It runs in a sandbox, such as Flatpak's.
+    sandboxed: bool,
+}
+
+/// Whether a program may see the screen, the clipboard history, the list of
+/// windows, and place things over them. One in a sandbox has to ask the
+/// user, by way of the desktop portal.
+pub fn is_trusted(client: &smithay::reexports::wayland_server::Client) -> bool {
+    client.get_data::<Client>().is_some_and(|c| !c.sandboxed)
+}
+
+impl State {
+    fn take_program(&mut self, stream: std::os::unix::net::UnixStream, about: Client) {
+        if let Err(error) = self.display.insert_client(stream, Arc::new(about)) {
+            tracing::warn!("a program could not connect: {error}");
+        }
+    }
+}
+
+impl SecurityContextHandler for State {
+    /// A sandbox opens a door of its own for the programs in it.
+    fn context_created(&mut self, door: SecurityContextListenerSource, about: SecurityContext) {
+        tracing::info!("a sandbox: {:?} {:?}", about.sandbox_engine, about.app_id);
+        let added = self.events.insert_source(door, |stream, (), state| {
+            let about = Client {
+                sandboxed: true,
+                ..Client::default()
+            };
+            state.take_program(stream, about);
+        });
+        if let Err(error) = added {
+            tracing::warn!("no door for a sandbox: {error}");
+        }
+    }
 }
 
 impl ClientData for Client {

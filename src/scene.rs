@@ -4,15 +4,12 @@ use std::time::Duration;
 
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
-use smithay::backend::renderer::element::surface::{
-    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
-};
+use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{Id as ElementId, Kind, render_elements};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::layer_map_for_output;
-use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
-use smithay::utils::{IsAlive, Rectangle};
-use smithay::wayland::compositor::with_states;
+use smithay::input::pointer::CursorImageStatus;
+use smithay::utils::{Point, Rectangle};
 
 use smithay::wayland::shell::wlr_layer::Layer;
 
@@ -54,32 +51,30 @@ fn border(rect: &Rect, scale: f64, color: [f32; 4]) -> impl Iterator<Item = Piec
 
 impl State {
     pub fn pieces(&mut self) -> Vec<Piece> {
-        let scale = self.output.current_scale().fractional_scale();
         let mut out = Vec::new();
-        self.pointer_piece(scale, &mut out);
+        self.program_pointer(Point::default(), &mut out);
+        self.desktop_pieces(&mut out);
+        out
+    }
+
+    /// Everything but the pointer.
+    pub fn desktop_pieces(&mut self, out: &mut Vec<Piece>) {
+        let scale = self.output.current_scale().fractional_scale();
         if self.lock.hides() {
-            self.lock_pieces(scale, &mut out);
-            return out;
+            return self.lock_pieces(scale, out);
         }
         let full = |w: &Win| w.mode == Mode::Fullscreen;
         let full = self.desk.shown().next_back().is_some_and(full);
-        self.layer_pieces(Layer::Overlay, scale, &mut out);
+        self.layer_pieces(Layer::Overlay, scale, out);
         // Films and games lie over the bar
         if !full {
-            self.layer_pieces(Layer::Top, scale, &mut out);
+            self.layer_pieces(Layer::Top, scale, out);
         }
         let renderer = self.screen.renderer();
 
         if let Some(rect) = chips_rect(&self.desk) {
             let chips = self.hud.chips(self.look.palette, &self.desk, scale);
-            chips.put(
-                renderer,
-                (rect.x, rect.y),
-                scale,
-                &self.glass,
-                None,
-                &mut out,
-            );
+            chips.put(renderer, (rect.x, rect.y), scale, &self.glass, None, out);
         }
         let focus = self.desk.focus();
         // The place a held window would take lies right below that window
@@ -115,7 +110,7 @@ impl State {
                     whole,
                 };
                 let (glass, under) = (&self.glass, Some(&under));
-                bar.put(renderer, (place.x, place.y), scale, glass, under, &mut out);
+                bar.put(renderer, (place.x, place.y), scale, glass, under, out);
             }
             // In front: some programs draw a shadow over the edge
             if !matches!(win.mode, Mode::Filled | Mode::Fullscreen) {
@@ -125,47 +120,16 @@ impl State {
                 out.extend(border(&real, scale, color));
             }
             let glass = &self.glass;
-            glass.surface(renderer, root, geometry.loc, corner, scale, whole, &mut out);
+            glass.surface(renderer, root, geometry.loc, corner, scale, whole, out);
             if let Some(place) = place.take() {
                 out.push(flat(&place, scale, self.look.place()));
             }
         }
         if full {
-            self.layer_pieces(Layer::Top, scale, &mut out);
+            self.layer_pieces(Layer::Top, scale, out);
         }
-        self.layer_pieces(Layer::Bottom, scale, &mut out);
-        self.layer_pieces(Layer::Background, scale, &mut out);
-        out
-    }
-
-    /// Some programs draw their own pointer.
-    fn pointer_piece(&mut self, scale: f64, out: &mut Vec<Piece>) {
-        let CursorImageStatus::Surface(surface) = &self.cursor else {
-            return;
-        };
-        let surface = surface.clone();
-        if !surface.alive() {
-            self.cursor = CursorImageStatus::default_named();
-            return self.show_cursor();
-        }
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
-        let hotspot = with_states(&surface, |states| {
-            let data = states.data_map.get::<CursorImageSurfaceData>();
-            data.and_then(|d| d.lock().ok().map(|d| d.hotspot))
-        });
-        let at = pointer.current_location() - hotspot.unwrap_or_default().to_f64();
-        let at = at.to_physical(scale).to_i32_round();
-        let renderer = self.screen.renderer();
-        out.extend(render_elements_from_surface_tree::<_, Piece>(
-            renderer,
-            &surface,
-            at,
-            scale,
-            1.0,
-            Kind::Cursor,
-        ));
+        self.layer_pieces(Layer::Bottom, scale, out);
+        self.layer_pieces(Layer::Background, scale, out);
     }
 
     /// The picture is out: programs may draw the next one.
@@ -186,6 +150,7 @@ impl State {
             );
         }
         self.dirty = false;
+        self.capture_shown();
     }
 
     fn programs_shown(&self) {
@@ -209,6 +174,7 @@ impl State {
         self.space.refresh();
         self.popups.cleanup();
         self.check_lock();
+        self.check_capture();
         self.tell();
         let _ = self.display.flush_clients();
     }

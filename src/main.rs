@@ -3,6 +3,8 @@
 //! `niwoe-compositor [PROGRAM …]` opens a window with a desktop in it.
 //! `niwoe-compositor --probe SCRIPT` runs without a screen, see `probe.rs`.
 
+mod capture;
+mod cursor;
 mod desk;
 mod glass;
 mod handlers;

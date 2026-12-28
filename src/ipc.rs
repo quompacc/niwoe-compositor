@@ -11,15 +11,15 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use niri_ipc::{
-    Action, Event, KeyboardLayouts, LogicalOutput, Mode, Output, Reply, Request, Response,
-    Transform, Window, WindowLayout, Workspace, WorkspaceReferenceArg as To,
+    Action, Cast, CastKind, CastTarget, Event, KeyboardLayouts, LogicalOutput, Mode, Output, Reply,
+    Request, Response, Timestamp, Transform, Window, WindowLayout, Workspace,
+    WorkspaceReferenceArg as To,
 };
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode as Readiness, PostAction};
 use smithay::reexports::wayland_server::Resource;
-use smithay::wayland::compositor::with_states;
-use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
 
+use crate::capture::Source;
 use crate::desk::{SPACES, Win};
 use crate::state::State;
 use crate::windows::Known;
@@ -35,7 +35,7 @@ pub struct Ipc {
     /// Who wants to hear of every change.
     followers: Vec<UnixStream>,
     /// What they heard last.
-    told: [String; 2],
+    told: [String; 3],
 }
 
 impl Drop for Ipc {
@@ -147,6 +147,7 @@ impl State {
                 let mut all = self.windows_told().into_iter();
                 Ok(Response::FocusedWindow(all.find(|w| w.is_focused)))
             }
+            Request::Casts => Ok(Response::Casts(self.casts_told())),
             Request::EventStream => return self.add_follower(stream),
             Request::Action(action) => self.act(action).map(|()| Response::Handled),
             other => Err(format!("not known here: {other:?}")),
@@ -209,6 +210,11 @@ impl State {
                     let space = self.space_or_current(reference.as_ref()).ok_or_else(gone)?;
                     self.desk.set_name(space, None);
                 }
+            }
+            Action::StopCast { session_id } => {
+                self.stop_sharing(session_id)
+                    .then_some(())
+                    .ok_or_else(gone)?;
             }
             Action::Quit { .. } => self.signal.stop(),
             other => return Err(format!("not known here: {other:?}")),
@@ -297,13 +303,13 @@ impl State {
     fn windows_told(&self) -> Vec<Window> {
         // While the shell has the keys no window has them
         let focus = self.desk.focus().filter(|_| self.layer_focus().is_none());
-        let mut all: Vec<_> = self.desk.windows().iter().collect();
-        all.sort_by_key(|w| w.id);
+        let mut all: Vec<_> = self.desk.windows().iter().enumerate().collect();
+        all.sort_by_key(|(_, w)| w.id);
         all.into_iter()
-            .filter_map(|win| {
+            .filter_map(|(height, win)| {
                 let known = self.windows.get(&win.id)?;
                 let rect = self.desk.rect(win);
-                let (title, app_id) = names(known);
+                let (title, app_id) = known.names();
                 Some(Window {
                     id: win.id,
                     title,
@@ -320,10 +326,34 @@ impl State {
                         tile_pos_in_workspace_view: Some((rect.x, rect.y)),
                         window_offset_in_tile: (0.0, 0.0),
                     },
-                    focus_timestamp: None,
+                    // Not a time, but the order they lie in
+                    focus_timestamp: Some(Timestamp {
+                        secs: height as u64 + 1,
+                        nanos: 0,
+                    }),
                 })
             })
             .collect()
+    }
+
+    /// What others get to see, by way of the desktop portal.
+    fn casts_told(&self) -> Vec<Cast> {
+        let casts = self.shared().map(|shared| Cast {
+            stream_id: shared.number,
+            session_id: shared.number,
+            kind: CastKind::PipeWire,
+            target: match shared.source {
+                Source::Screen => CastTarget::Output {
+                    name: self.output.name(),
+                },
+                Source::Window(id) => CastTarget::Window { id },
+            },
+            is_dynamic_target: false,
+            is_active: true,
+            pid: None,
+            pw_node_id: None,
+        });
+        casts.collect()
     }
 
     fn pid(&self, known: &Known) -> Option<i32> {
@@ -347,6 +377,7 @@ impl State {
             json(&Reply::Ok(Response::Handled)),
             json(&self.workspaces_event()),
             json(&self.windows_event()),
+            json(&self.casts_event()),
             json(&keyboard),
         ];
         let heard = say(&mut follower, &all.join("\n"));
@@ -368,13 +399,23 @@ impl State {
         }
     }
 
+    fn casts_event(&self) -> Event {
+        Event::CastsChanged {
+            casts: self.casts_told(),
+        }
+    }
+
     /// Tell the shell what changed. Costs nothing while nobody listens.
     pub fn tell(&mut self) {
         // Moving a window would send every step of it
         if self.ipc.followers.is_empty() || self.held.is_some() {
             return;
         }
-        let now = [json(&self.workspaces_event()), json(&self.windows_event())];
+        let now = [
+            json(&self.workspaces_event()),
+            json(&self.windows_event()),
+            json(&self.casts_event()),
+        ];
         let news = now.iter().zip(&self.ipc.told).filter(|(a, b)| a != b);
         let news: Vec<_> = news.map(|(line, _)| line.clone()).collect();
         for line in news {
@@ -386,13 +427,4 @@ impl State {
 
 fn is_hidden(to: &To) -> bool {
     matches!(to, To::Id(HIDDEN_ID)) || matches!(to, To::Name(name) if name == HIDDEN)
-}
-
-/// The title of a window and the name of its program.
-fn names(known: &Known) -> (Option<String>, Option<String>) {
-    with_states(known.toplevel().wl_surface(), |states| {
-        let data = states.data_map.get::<XdgToplevelSurfaceData>();
-        let data = data.and_then(|d| d.lock().ok());
-        data.map_or((None, None), |d| (d.title.clone(), d.app_id.clone()))
-    })
 }

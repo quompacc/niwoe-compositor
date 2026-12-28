@@ -39,10 +39,21 @@ unsere nicht dazu.
   ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
 - `layers.rs`: Leiste, Startmenü, Hintergrundbild und Meldungen der Shell.
 - `lock.rs`: die Sperre. Ab der Anfrage bekommt nur noch der Sperrbildschirm (`niwoe-lock`) Tasten und Klicks. Stürzt er
-  ab, bleibt gesperrt, und ein neuer darf übernehmen. Alles, was einmal Bilder herausgibt (Bildschirmfoto, Freigabe),
-  muss `lock.hides()` beachten; in der eigenen Sitzung kommt „gesperrt“ erst, wenn jeder Bildschirm das Bild zeigt.
+  ab, bleibt gesperrt, und ein neuer darf übernehmen. In der eigenen Sitzung kommt „gesperrt“ erst, wenn jeder Bildschirm das Bild zeigt.
+- `capture/`: Bilder für andere. `mod.rs` macht die Kopie, einmal für beide Protokolle: `wlr.rs` für Bildschirmfoto und
+  Aufnahme, `ext.rs` für die Freigabe. Wer zusieht, bekommt ein Bild, sobald sich etwas ändert, sonst nichts.
+  Gesperrt zeigt der Bildschirm nur die Sperre, und Fenster werden nicht kopiert.
+- `cursor.rs`: der Mauszeiger, wo ihn kein anderer Desktop zeichnet.
 - `ipc.rs`: spricht mit der Shell so wie niri; Unbekanntes wird abgelehnt.
 - `nested.rs`: im Fenster. `probe.rs`: ohne Bildschirm nach Skript, mit echten Programmen und Bildern.
+
+## Bildschirm freigeben
+
+Ein Programm fragt das Portal, das Portal (`xdg-desktop-portal-wlr`) fragt `niwoe-screenshot --share`, und dort wählt
+man Bildschirm oder Fenster. Solange jemand zusieht, steht „Freigegeben“ in der Leiste; ein Klick darauf beendet es.
+Ohne diese Wahl sieht kein Programm aus einem Sandkasten (Flatpak) den Bildschirm, die Fensterliste oder den Verlauf
+der Zwischenablage. Die Einstellungen dafür liegen in `system/`; die eigene Sitzung muss sie einrichten und dem Bus wie
+`system/probe.sh` sagen, welcher Bildschirm gemeint ist.
 
 ## Neben niri
 
@@ -53,7 +64,7 @@ Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als
 ## Bis er niri ablöst
 
 1. Eigene Sitzung: Bildschirme, Grafikkarte, Maus und Tastatur direkt; mehrere Bildschirme.
-2. Was der Shell noch fehlt: Bildschirmfoto und -freigabe, Bildschirm nach einer Weile ausschalten. Einstellungen, die sie für niri schreibt (Maus,
-   Tastatur, Bildschirme), wirken hier noch nicht.
+2. Was der Shell noch fehlt: Bildschirm nach einer Weile ausschalten. Einstellungen, die sie für niri schreibt
+   (Maus, Tastatur, Bildschirme), wirken hier noch nicht.
 3. X11-Programme, Eingabemethoden, Spiele (Mauszeiger festhalten).
 4. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.
