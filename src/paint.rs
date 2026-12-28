@@ -14,6 +14,7 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use tiny_skia::{Pixmap, PixmapMut};
 
 use crate::glass::{Glass, Shared, Under};
+use crate::monitors::View;
 use crate::scene::Piece;
 
 /// The buttons are those of every NIWOE program, to the pixel.
@@ -52,12 +53,17 @@ impl Picture {
     pub fn put(
         &self,
         renderer: &mut GlesRenderer,
-        (x, y): (f64, f64),
-        scale: f64,
+        place: &crate::desk::Rect,
+        view: &View,
         glass: &Glass,
         under: Option<&Under>,
         out: &mut Vec<Piece>,
     ) {
+        if !view.sees(place) {
+            return;
+        }
+        let scale = view.scale;
+        let crate::desk::Rect { x, y, .. } = view.local(place);
         let at = Point::<f64, Physical>::from(((x * scale).round(), (y * scale).round()));
         let (size, kind) = (Some(self.size.into()), Kind::Unspecified);
         // The whole picture; without this a part as large as `size` is shown
@@ -72,7 +78,7 @@ impl Picture {
             out.push(image.into());
             let id = || self.id.clone();
             let pane = under
-                .and_then(|under| glass.again(under, scale, id(), place))
+                .and_then(|under| glass.again(under, view, id(), place))
                 .or_else(|| glass.pane(id(), vec![place], self.blur.clone()));
             out.extend(pane.map(Piece::from));
         }

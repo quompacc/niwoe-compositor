@@ -160,7 +160,11 @@ impl XdgShellHandler for State {
         self.place(&surface, Mode::Free);
     }
 
-    fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<WlOutput>) {
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, on: Option<WlOutput>) {
+        if let (Some(id), Some(on)) = (self.id_of(surface.wl_surface()), &on) {
+            let to = self.monitor_asked(Some(on));
+            self.desk.move_over(id, to);
+        }
         self.place(&surface, Mode::Fullscreen);
     }
 
@@ -205,8 +209,11 @@ impl State {
         let place = known.and_then(|k| self.space.element_geometry(&k.window));
         let place = place.or_else(|| self.layer_place(&root));
         let Some(place) = place else { return };
-        let screen = self.desk.screen();
-        let mut room = Rectangle::from_size((screen.w as i32, screen.h as i32).into());
+        let screen = self.desk.places()[self.monitor_of_surface(&root)].screen;
+        let mut room = Rectangle::new(
+            (screen.x as i32, screen.y as i32).into(),
+            (screen.w as i32, screen.h as i32).into(),
+        );
         room.loc -= get_popup_toplevel_coords(&kind);
         room.loc -= place.loc;
         popup.with_pending_state(|state| {
@@ -305,7 +312,12 @@ impl DmabufHandler for State {
 
 impl FractionalScaleHandler for State {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
-        let scale = self.output.current_scale().fractional_scale();
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let output = self.output(self.monitor_of_surface(&root));
+        let scale = output.current_scale().fractional_scale();
         smithay::wayland::compositor::with_states(&surface, |states| {
             with_fractional_scale(states, |s| s.set_preferred_scale(scale));
         });

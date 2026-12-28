@@ -36,13 +36,15 @@ use smithay::wayland::image_copy_capture::{ImageCopyCaptureState, Session};
 use smithay::wayland::shm::with_buffer_contents_mut;
 
 use crate::desk::Id;
+use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::{State, is_trusted};
 
 /// What copies are made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    Screen,
+    /// The number of a screen, see `desk::Place`.
+    Screen(u64),
     Window(Id),
 }
 
@@ -83,7 +85,7 @@ impl Who {
 }
 
 pub struct Capture {
-    /// Counts the pictures of the screen. The first one is 1, so that
+    /// Counts the pictures of all screens. The first one is 1, so that
     /// whoever has seen 0 gets a copy at once.
     picture: u64,
     waiting: Vec<Wanted>,
@@ -115,13 +117,31 @@ impl Capture {
 }
 
 impl State {
+    /// The screen something is on.
+    fn monitor_shown(&self, source: Source) -> Option<usize> {
+        match source {
+            Source::Screen(number) => {
+                let mut all = self.desk.places().iter();
+                all.position(|p| p.number == number)
+            }
+            Source::Window(id) => self.desk.get(id).map(crate::desk::Win::place),
+        }
+    }
+
+    /// The number of its last picture.
+    fn picture_of(&self, source: Source) -> u64 {
+        let at = self.monitor_shown(source);
+        at.map_or(1, |at| self.monitors[at].picture.max(1))
+    }
+
     /// In the pixels of the screen. `None` if there is no such window.
     fn capture_size(&self, source: Source) -> Option<Size<i32, Physical>> {
+        let output = self.output(self.monitor_shown(source)?);
         let size = match source {
-            Source::Screen => self.output.current_mode()?.size,
+            Source::Screen(_) => output.current_mode()?.size,
             Source::Window(id) => {
                 let known = self.windows.get(&id).filter(|k| k.placed)?;
-                let scale = self.output.current_scale().fractional_scale();
+                let scale = output.current_scale().fractional_scale();
                 let size = known.window.geometry().size.to_f64();
                 size.to_physical(scale).to_i32_round()
             }
@@ -131,7 +151,7 @@ impl State {
 
     /// Make the copy now, or with the next picture if this one is known.
     fn want(&mut self, wanted: Wanted, at_once: bool) {
-        let known = wanted.seen.load(Ordering::Relaxed) == self.capture.picture;
+        let known = wanted.seen.load(Ordering::Relaxed) == self.picture_of(wanted.source);
         if (known && !at_once) || self.is_secret(wanted.source) {
             self.capture.waiting.push(wanted);
         } else {
@@ -140,15 +160,18 @@ impl State {
     }
 
     fn is_secret(&self, source: Source) -> bool {
-        self.lock.is_closed() && source != Source::Screen
+        self.lock.is_closed() && matches!(source, Source::Window(_))
     }
 
-    /// There is a new picture on the screen.
-    pub fn capture_shown(&mut self) {
+    /// There is a new picture on a screen.
+    pub fn capture_shown(&mut self, at: usize) {
         self.capture.picture += 1;
+        self.monitors[at].picture = self.capture.picture;
         let all = std::mem::take(&mut self.capture.waiting);
         for wanted in all.into_iter().filter(|w| w.who.is_there()) {
-            if self.is_secret(wanted.source) {
+            // What is gone is answered at once
+            let on = self.monitor_shown(wanted.source).unwrap_or(at);
+            if on != at || self.is_secret(wanted.source) {
                 self.capture.waiting.push(wanted);
             } else {
                 self.fulfil(wanted);
@@ -162,14 +185,17 @@ impl State {
         if let Err(error) = &made {
             tracing::warn!("no copy of {:?}: {error}", wanted.source);
         }
-        wanted.seen.store(self.capture.picture, Ordering::Relaxed);
+        let picture = self.picture_of(wanted.source);
+        wanted.seen.store(picture, Ordering::Relaxed);
         wanted.who.answer(wanted.part.size, turn, made.is_ok());
     }
 
     /// How a copy lies in memory: that of the screen like the screen itself.
     fn capture_turn(&self, source: Source) -> Transform {
         match source {
-            Source::Screen => self.output.current_transform(),
+            Source::Screen(_) => self
+                .monitor_shown(source)
+                .map_or(Transform::Normal, |at| self.output(at).current_transform()),
             Source::Window(_) => Transform::Normal,
         }
     }
@@ -179,11 +205,12 @@ impl State {
         if !Rectangle::from_size(size).contains_rect(wanted.part) {
             return Err("it has another size by now".into());
         }
+        let view = self.view(self.monitor_shown(wanted.source).ok_or("it is gone")?);
         let pieces = match wanted.source {
-            Source::Screen => self.screen_copied(wanted.pointer),
-            Source::Window(id) => self.window_copied(id, wanted.pointer),
+            Source::Screen(_) => self.screen_copied(&view, wanted.pointer),
+            Source::Window(id) => self.window_copied(&view, id, wanted.pointer),
         };
-        let scale = self.output.current_scale().fractional_scale();
+        let scale = view.scale;
         let turn = self.capture_turn(wanted.source);
         let ground = self.look.ground();
         let renderer = self.screen.renderer();
@@ -221,18 +248,18 @@ impl State {
         Ok(())
     }
 
-    fn screen_copied(&mut self, pointer: bool) -> Vec<Piece> {
+    fn screen_copied(&mut self, view: &View, pointer: bool) -> Vec<Piece> {
         let mut out = Vec::new();
         if pointer {
-            self.whole_pointer(Point::default(), &mut out);
+            self.whole_pointer(view, Point::default(), &mut out);
         }
-        self.desktop_pieces(&mut out);
+        self.desktop_pieces(view, &mut out);
         out
     }
 
     /// A window by itself, with its menus. Its glass shows the ground.
-    fn window_copied(&mut self, id: Id, pointer: bool) -> Vec<Piece> {
-        let scale = self.output.current_scale().fractional_scale();
+    fn window_copied(&mut self, view: &View, id: Id, pointer: bool) -> Vec<Piece> {
+        let scale = view.scale;
         let mut out = Vec::new();
         let Some(known) = self.windows.get(&id) else {
             return out;
@@ -240,7 +267,7 @@ impl State {
         let (window, root) = (known.window.clone(), known.toplevel().wl_surface().clone());
         // Where it lies only counts while it is on the screen
         if pointer && let Some(at) = self.space.element_location(&window) {
-            self.whole_pointer(at.to_f64().to_physical(scale).to_i32_round(), &mut out);
+            self.whole_pointer(view, view.px(at.to_f64()), &mut out);
         }
         let begin = window.geometry().loc;
         let renderer: &mut GlesRenderer = self.screen.renderer();

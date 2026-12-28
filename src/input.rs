@@ -227,6 +227,7 @@ impl State {
         } else if state == ButtonState::Released && self.hud.pressed.is_some() {
             self.button_released(at);
         } else if state == ButtonState::Pressed && !pointer.is_grabbed() {
+            self.desk.be_on(self.desk.place_at(at.x, at.y));
             let menu = self.popup_at(at).is_some() || self.layer_menu_at(at);
             if !menu {
                 self.dismiss_popups();

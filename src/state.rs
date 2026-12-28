@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use smithay::backend::renderer::ImportDma;
+use smithay::backend::renderer::element::Id as ElementId;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::WinitGraphicsBackend;
-use smithay::desktop::{LayerSurface, PopupManager, Space, Window, layer_map_for_output};
+use smithay::desktop::{LayerSurface, PopupManager, Space, Window};
 use smithay::input::keyboard::XkbConfig;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
-use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
@@ -41,12 +41,13 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::capture::Capture;
 use crate::cursor::Drawn;
-use crate::desk::{Desk, Id, Moving, Rect, Resizing};
+use crate::desk::{Desk, Id, Moving, Resizing};
 use crate::glass::Glass;
 use crate::hud::Hud;
 use crate::ipc::Ipc;
 use crate::lock::Lock;
 use crate::look::Look;
+use crate::monitors::Monitor;
 use crate::windows::Known;
 
 /// Where the picture goes.
@@ -79,7 +80,8 @@ pub struct State {
     pub events: LoopHandle<'static, Self>,
     pub socket: String,
     pub screen: Screen,
-    pub output: Output,
+    /// Never empty once it runs.
+    pub monitors: Vec<Monitor>,
 
     pub look: Look,
     pub desk: Desk,
@@ -97,13 +99,15 @@ pub struct State {
     pub lock: Lock,
     pub ipc: Ipc,
     pub cursor: CursorImageStatus,
-    pub drawn_cursor: Option<Drawn>,
+    pub drawn_cursors: Vec<Drawn>,
     pub capture: Capture,
     /// The device programs should draw with.
     pub node: Option<u64>,
-    /// Something to be seen changed since the last picture.
+    /// The mark of the place a held window would take.
+    pub drop_mark: ElementId,
+    /// Something to be seen changed.
     pub dirty: bool,
-    /// The screen is off.
+    /// The screens are off.
     pub asleep: bool,
 
     pub seat: Seat<Self>,
@@ -141,11 +145,9 @@ impl State {
     pub fn new(
         event_loop: &EventLoop<'static, Self>,
         mut screen: Screen,
-        output: Output,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let display: Display<Self> = Display::new()?;
         let dh = display.handle();
-        let _global = output.create_global::<Self>(&dh);
 
         let mut dmabuf = DmabufState::new();
         let formats = screen.renderer().dmabuf_formats();
@@ -205,8 +207,6 @@ impl State {
 
         let glass = Glass::new(screen.renderer());
         let capture = Capture::new(&dh);
-        let mut space = Space::default();
-        space.map_output(&output, (0, 0));
         let socket = listen(display, event_loop)?;
         let ipc = Ipc::listen(&socket, &event_loop.handle())?;
         let mut state = Self {
@@ -216,7 +216,7 @@ impl State {
             events: event_loop.handle(),
             socket,
             screen,
-            output,
+            monitors: Vec::new(),
             desk: Desk::new(1.0, 1.0),
             look,
             hud: Hud::default(),
@@ -224,43 +224,24 @@ impl State {
             held: None,
             windows: HashMap::new(),
             last_id: 0,
-            space,
+            space: Space::default(),
             popups: PopupManager::default(),
             on_layer: None,
             lock: Lock::default(),
             ipc,
             cursor: CursorImageStatus::default_named(),
-            drawn_cursor: None,
+            drawn_cursors: Vec::new(),
             capture,
             node,
+            drop_mark: ElementId::new(),
             dirty: true,
             asleep: false,
             seat,
             protocols,
         };
         state.desk.set_gap(state.look.gap);
-        state.screen_changed();
-        state.use_kept_screen();
         crate::look::follow(&event_loop.handle());
         Ok(state)
-    }
-
-    /// The size or scale of the output is another one, or the bars of the
-    /// shell take another part of it.
-    pub fn screen_changed(&mut self) {
-        if let Some(rect) = self.space.output_geometry(&self.output) {
-            let size = rect.size.to_f64();
-            let screen = Rect::new(0.0, 0.0, size.w, size.h);
-            let room = {
-                let mut layers = layer_map_for_output(&self.output);
-                layers.arrange();
-                layers.non_exclusive_zone().to_f64()
-            };
-            let room = Rect::new(room.loc.x, room.loc.y, room.size.w, room.size.h);
-            self.desk.set_screen(screen, room);
-            self.resize_lock();
-            self.arrange();
-        }
     }
 
     /// The user changed something in the settings.
@@ -270,10 +251,10 @@ impl State {
             self.set_keyboard();
         }
         if before.outputs != self.look.outputs {
-            self.use_kept_screen();
+            self.use_kept_screens();
         }
         self.hud.forget();
-        self.drawn_cursor = None;
+        self.drawn_cursors.clear();
         self.desk.set_gap(self.look.gap);
         self.arrange();
     }

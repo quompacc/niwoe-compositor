@@ -1,13 +1,14 @@
-//! The screen as the user set it: scale, rotation, and whether it is off.
+//! The screens as the user set them: scale, rotation, place, and whether
+//! they are off.
 //!
 //! The settings page tries a change through `ipc.rs` first. What the user
 //! keeps is in the settings file, and is read from there with the next start.
 
 use niri_ipc::{
-    ConfiguredMode, ModeToSet, OutputAction, OutputConfigChanged, ScaleToSet,
+    ConfiguredMode, ModeToSet, OutputAction, OutputConfigChanged, PositionToSet, ScaleToSet,
     Transform as TurnToSet,
 };
-use niwoe_config::OutputEntry;
+use niwoe_config::{OutputEntry, OutputPositionConfig};
 use smithay::output::Scale;
 use smithay::utils::{Logical, Point, Size, Transform};
 
@@ -60,31 +61,30 @@ fn usable(scale: f64) -> Option<f64> {
 }
 
 impl State {
-    /// The settings for the screen there is.
-    fn screen_kept(&self) -> Option<&OutputEntry> {
-        let name = self.output.name();
+    /// The settings for a screen.
+    pub fn screen_kept(&self, name: &str) -> Option<&OutputEntry> {
         self.look.outputs.iter().find(|entry| entry.name == name)
     }
 
-    /// Whether the user chose a scale, so nobody else does.
-    pub fn is_scale_chosen(&self) -> bool {
-        self.screen_kept().is_some()
+    /// Set every screen up as kept in the settings.
+    pub fn use_kept_screens(&mut self) {
+        for at in 0..self.monitors.len() {
+            let name = self.output(at).name();
+            let kept = self.screen_kept(&name).cloned();
+            let scale = kept.as_ref().and_then(|k| usable(k.scale));
+            let scale = scale.unwrap_or_else(|| self.natural_scale(at));
+            let turn = kept.as_ref().map(|k| turn_kept(k.transform.as_deref()));
+            let turn = turn.unwrap_or(Transform::Normal);
+            self.set_screen(at, Some(scale), Some(turn));
+        }
+        self.lay_out_screens();
     }
 
-    /// Set the screen up as kept in the settings.
-    pub fn use_kept_screen(&mut self) {
-        let Some(kept) = self.screen_kept() else {
-            return;
-        };
-        let turn = turn_kept(kept.transform.as_deref());
-        self.set_screen(usable(kept.scale), Some(turn));
-    }
-
-    fn set_screen(&mut self, scale: Option<f64>, turn: Option<Transform>) {
+    fn set_screen(&mut self, at: usize, scale: Option<f64>, turn: Option<Transform>) {
         let scale = scale.map(Scale::Fractional);
-        self.output.change_current_state(None, turn, scale, None);
-        self.drawn_cursor = None;
-        self.screen_changed();
+        self.output(at)
+            .change_current_state(None, turn, scale, None);
+        self.drawn_cursors.clear();
     }
 
     /// Try something, until it is kept or taken back.
@@ -93,30 +93,53 @@ impl State {
         name: &str,
         action: OutputAction,
     ) -> Result<OutputConfigChanged, String> {
-        if name != self.output.name() {
+        let Some(at) = self.monitor_named(name) else {
             return Ok(OutputConfigChanged::OutputWasMissing);
-        }
+        };
         match action {
             OutputAction::Scale { scale } => {
                 let scale = match scale {
                     ScaleToSet::Specific(scale) => scale,
-                    ScaleToSet::Automatic => self.natural_scale(),
+                    ScaleToSet::Automatic => self.natural_scale(at),
                 };
                 let scale = usable(scale).ok_or("not a usable scale")?;
-                self.set_screen(Some(scale), None);
+                self.set_screen(at, Some(scale), None);
             }
             OutputAction::Transform { transform } => {
-                self.set_screen(None, Some(turn_asked(transform)));
+                self.set_screen(at, None, Some(turn_asked(transform)));
             }
-            // A single screen is where it is
-            OutputAction::Position { .. } => {}
-            OutputAction::Mode { mode } if self.is_current(&mode) => {}
+            OutputAction::Position { position } => {
+                self.try_position(name, position);
+            }
+            OutputAction::Mode { mode } if self.is_current(at, &mode) => {}
             other => return Err(format!("not possible here: {other:?}")),
         }
+        self.lay_out_screens();
         Ok(OutputConfigChanged::Applied)
     }
 
-    fn natural_scale(&self) -> f64 {
+    /// As if it were in the settings, until those are read again.
+    fn try_position(&mut self, name: &str, position: PositionToSet) {
+        let position = match position {
+            PositionToSet::Automatic => OutputPositionConfig::Auto,
+            PositionToSet::Specific(to) => OutputPositionConfig::Coord { x: to.x, y: to.y },
+        };
+        let known = self
+            .look
+            .outputs
+            .iter()
+            .position(|entry| entry.name == name);
+        let at = known.unwrap_or_else(|| {
+            let at = self.monitor_named(name).unwrap_or(0);
+            let scale = self.output(at).current_scale().fractional_scale();
+            let entry = OutputEntry::defaults_for(name);
+            self.look.outputs.push(OutputEntry { scale, ..entry });
+            self.look.outputs.len() - 1
+        });
+        self.look.outputs[at].position = position;
+    }
+
+    fn natural_scale(&self, _at: usize) -> f64 {
         match &self.screen {
             Screen::Nested(backend) => backend.scale_factor(),
             Screen::Hidden(_) => 1.0,
@@ -124,24 +147,24 @@ impl State {
     }
 
     /// A window has the size it has, so there is no other mode to choose.
-    fn is_current(&self, mode: &ModeToSet) -> bool {
+    fn is_current(&self, at: usize, mode: &ModeToSet) -> bool {
         let ModeToSet::Specific(ConfiguredMode { width, height, .. }) = *mode else {
             return true;
         };
-        let size = self.output.current_mode().map(|mode| mode.size);
+        let size = self.output(at).current_mode().map(|mode| mode.size);
         size == Some((i32::from(width), i32::from(height)).into())
     }
 
-    /// The size of the desk before it is turned.
+    /// The size of the first screen before it is turned.
     pub fn unturned(&self) -> Size<i32, Logical> {
-        let screen = self.desk.screen();
+        let screen = self.desk.places()[0].screen;
         let size = Size::from((screen.w as i32, screen.h as i32));
-        self.output.current_transform().transform_size(size)
+        self.output(0).current_transform().transform_size(size)
     }
 
-    /// Where on the desk a point of the unturned screen is.
+    /// Where on the desk a point of the unturned first screen is.
     pub fn turned(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
-        let turn = self.output.current_transform();
+        let turn = self.output(0).current_transform();
         turn.transform_point_in(at, &self.unturned().to_f64())
     }
 

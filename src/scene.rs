@@ -1,5 +1,6 @@
 //! Puts the picture together, from the front to the back.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
@@ -7,15 +8,17 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{Id as ElementId, Kind, render_elements};
 use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::CursorImageStatus;
 use smithay::utils::{Point, Rectangle};
 
 use smithay::wayland::shell::wlr_layer::Layer;
 
-use crate::desk::{Mode, Rect, Win, drop_at};
+use crate::desk::{Mode, Rect, drop_at};
 use crate::glass::{Pane, Under};
 use crate::hud::{bar_rect, chips_rect};
+use crate::monitors::View;
 use crate::state::{Held, State};
 
 render_elements! {
@@ -26,68 +29,73 @@ render_elements! {
     Glass=Pane,
 }
 
-fn flat(rect: &Rect, scale: f64, color: [f32; 4]) -> Piece {
-    let px = |v: f64| (v * scale).round() as i32;
+/// A plain area. `id` makes it the same one in the next picture.
+fn flat(id: &ElementId, rect: &Rect, view: &View, color: [f32; 4]) -> Piece {
+    let rect = view.local(rect);
+    let px = |v: f64| (v * view.scale).round() as i32;
     let (x, y) = (px(rect.x), px(rect.y));
     let size = (px(rect.right()) - x, px(rect.bottom()) - y);
     let place = Rectangle::new((x, y).into(), size.into());
+    let mut look = DefaultHasher::new();
+    color.map(f32::to_bits).hash(&mut look);
+    let look = CommitCounter::from(look.finish() as usize);
     let kind = Kind::Unspecified;
-    // Every picture is drawn whole, so nothing has to know it again
-    SolidColorRenderElement::new(ElementId::new(), place, 0usize, color, kind).into()
+    SolidColorRenderElement::new(id.clone(), place, look, color, kind).into()
 }
 
 /// A thin line round a window.
-fn border(rect: &Rect, scale: f64, color: [f32; 4]) -> impl Iterator<Item = Piece> {
+fn border(ids: &[ElementId; 4], rect: &Rect, view: &View, color: [f32; 4]) -> [Piece; 4] {
     let (r, w) = (rect.grown(1.0), 1.0);
-    [
+    let sides = [
         Rect::new(r.x, r.y, r.w, w),
         Rect::new(r.x, r.bottom() - w, r.w, w),
         Rect::new(r.x, r.y, w, r.h),
         Rect::new(r.right() - w, r.y, w, r.h),
-    ]
-    .into_iter()
-    .map(move |side| flat(&side, scale, color))
+    ];
+    std::array::from_fn(|n| flat(&ids[n], &sides[n], view, color))
 }
 
 impl State {
-    pub fn pieces(&mut self) -> Vec<Piece> {
+    /// What one screen shows, from the front to the back.
+    pub fn pieces(&mut self, at: usize) -> Vec<Piece> {
         let mut out = Vec::new();
         if self.asleep {
             return out;
         }
-        self.program_pointer(Point::default(), &mut out);
-        self.desktop_pieces(&mut out);
+        let view = self.view(at);
+        // On another desktop that one draws the pointer
+        self.program_pointer(&view, Point::default(), &mut out);
+        self.desktop_pieces(&view, &mut out);
         out
     }
 
     /// Everything but the pointer.
-    pub fn desktop_pieces(&mut self, out: &mut Vec<Piece>) {
-        let scale = self.output.current_scale().fractional_scale();
+    pub fn desktop_pieces(&mut self, view: &View, out: &mut Vec<Piece>) {
         if self.lock.hides() {
-            return self.lock_pieces(scale, out);
+            return self.lock_pieces(view, out);
         }
-        let full = |w: &Win| w.mode == Mode::Fullscreen;
-        let full = self.desk.shown().next_back().is_some_and(full);
-        self.layer_pieces(Layer::Overlay, scale, out);
+        let full = self.has_fullscreen(view.at);
+        self.layer_pieces(Layer::Overlay, view, out);
         // Films and games lie over the bar
         if !full {
-            self.layer_pieces(Layer::Top, scale, out);
+            self.layer_pieces(Layer::Top, view, out);
         }
         let renderer = self.screen.renderer();
 
         if let Some(rect) = chips_rect(&self.desk) {
-            let chips = self.hud.chips(self.look.palette, &self.desk, scale);
-            chips.put(renderer, (rect.x, rect.y), scale, &self.glass, None, out);
+            let chips = self.hud.chips(self.look.palette, &self.desk, view.scale);
+            chips.put(renderer, &rect, view, &self.glass, None, out);
         }
         let focus = self.desk.focus();
         // The place a held window would take lies right below that window
         let mut place = None;
-        if let (Some(Held::Window(_)), Some(pointer)) = (&self.held, self.seat.get_pointer())
-            && !self.desk.is_arranged()
-        {
+        if let (Some(Held::Window(_)), Some(pointer)) = (&self.held, self.seat.get_pointer()) {
             let at = pointer.current_location();
-            let drop = drop_at(&self.desk.screen(), at.x, at.y);
-            place = drop.map(|drop| self.desk.place_of(drop));
+            let on = self.desk.place_at(at.x, at.y);
+            if on == view.at && !self.desk.is_arranged(on) {
+                let drop = drop_at(&self.desk.places()[on].screen, at.x, at.y);
+                place = drop.map(|drop| self.desk.place_of(on, drop));
+            }
         }
         for win in self.desk.shown().rev() {
             let Some(known) = self.windows.get(&win.id) else {
@@ -96,16 +104,21 @@ impl State {
             let Some(at) = self.space.element_location(&known.window) else {
                 continue;
             };
+            // With its menus, which may reach further than the window
+            let all = known.window.bbox_with_popups().to_f64();
+            let begin = known.window.geometry().loc;
+            let corner = (at - begin).to_f64() + all.loc;
+            let all = Rect::new(corner.x, corner.y, all.size.w, all.size.h);
+            if !view.sees(&all.grown(1.0)) && !view.sees(&self.desk.rect(win).grown(1.0)) {
+                continue;
+            }
             let geometry = known.window.geometry();
-            let corner = (at - geometry.loc)
-                .to_f64()
-                .to_physical(scale)
-                .to_i32_round();
+            let corner = view.px((at - geometry.loc).to_f64());
             let root = known.toplevel().wl_surface();
             let whole = known.glass.then_some(geometry);
             if self.hud.over == Some(win.id) {
                 let filled = win.mode == Mode::Filled;
-                let bar = self.hud.bar(self.look.palette, filled, scale);
+                let bar = self.hud.bar(self.look.palette, filled, view.scale);
                 let place = bar_rect(&self.desk.rect(win));
                 let under = Under {
                     surface: root.clone(),
@@ -113,41 +126,41 @@ impl State {
                     whole,
                 };
                 let (glass, under) = (&self.glass, Some(&under));
-                bar.put(renderer, (place.x, place.y), scale, glass, under, out);
+                bar.put(renderer, &place, view, glass, under, out);
             }
             // In front: some programs draw a shadow over the edge
             if !matches!(win.mode, Mode::Filled | Mode::Fullscreen) {
                 let size = geometry.size.to_f64();
                 let real = Rect::new(at.x.into(), at.y.into(), size.w, size.h);
                 let color = self.look.line(focus == Some(win.id));
-                out.extend(border(&real, scale, color));
+                out.extend(border(&known.lines, &real, view, color));
             }
             let glass = &self.glass;
-            glass.surface(renderer, root, geometry.loc, corner, scale, whole, out);
+            glass.surface(renderer, root, geometry.loc, corner, view, whole, out);
             if let Some(place) = place.take() {
-                out.push(flat(&place, scale, self.look.place()));
+                out.push(flat(&self.drop_mark, &place, view, self.look.place()));
             }
         }
         if full {
-            self.layer_pieces(Layer::Top, scale, out);
+            self.layer_pieces(Layer::Top, view, out);
         }
-        self.layer_pieces(Layer::Bottom, scale, out);
-        self.layer_pieces(Layer::Background, scale, out);
+        self.layer_pieces(Layer::Bottom, view, out);
+        self.layer_pieces(Layer::Background, view, out);
     }
 
-    /// The picture is out: programs may draw the next one.
-    pub fn shown(&mut self) {
-        self.lock_shown();
-        self.dirty = false;
+    /// The picture of a screen is out: programs may draw the next one.
+    pub fn shown(&mut self, at: usize) {
+        self.monitors[at].redraw = false;
+        self.lock_shown(at);
         if self.asleep {
             return;
         }
         // Behind the lock screen nobody has to draw
         if !self.lock.hides() {
-            self.programs_shown();
+            self.programs_shown(at);
         }
         if let CursorImageStatus::Surface(surface) = &self.cursor {
-            let output = &self.output;
+            let output = self.output(at);
             smithay::desktop::utils::send_frames_surface_tree(
                 surface,
                 output,
@@ -156,16 +169,23 @@ impl State {
                 |_, _| Some(output.clone()),
             );
         }
-        self.capture_shown();
+        self.capture_shown(at);
     }
 
-    fn programs_shown(&self) {
-        let output = &self.output;
-        for window in self.space.elements() {
+    fn programs_shown(&self, at: usize) {
+        let output = self.output(at);
+        // A window on two screens draws for its own one
+        let here = |w: &&crate::desk::Win| w.place() == at;
+        for win in self.desk.shown().filter(here) {
+            let Some(known) = self.windows.get(&win.id) else {
+                continue;
+            };
             let time = self.started.elapsed();
-            window.send_frame(output, time, Some(Duration::ZERO), |_, _| {
-                Some(output.clone())
-            });
+            known
+                .window
+                .send_frame(output, time, Some(Duration::ZERO), |_, _| {
+                    Some(output.clone())
+                });
         }
         for layer in layer_map_for_output(output).layers() {
             let time = self.started.elapsed();
@@ -178,6 +198,7 @@ impl State {
     /// After every round of events.
     pub fn tidy(&mut self) {
         self.space.refresh();
+        self.spread_dirt();
         self.popups.cleanup();
         self.check_lock();
         self.check_capture();

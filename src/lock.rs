@@ -14,10 +14,10 @@ use std::time::Duration;
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
-use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::utils::{send_frames_surface_tree, under_from_surface_tree};
 use smithay::input::pointer::CursorImageStatus;
+use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_server::Resource;
@@ -28,6 +28,7 @@ use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
 };
 
+use crate::monitors::{View, has_picture, tell_scale};
 use crate::scene::Piece;
 use crate::state::State;
 
@@ -44,7 +45,8 @@ pub struct Lock {
     asked: Option<SessionLocker>,
     /// The lock of the program that asked last.
     owner: Option<ExtSessionLockV1>,
-    surface: Option<LockSurface>,
+    /// One for every screen.
+    surfaces: Vec<(Output, LockSurface)>,
 }
 
 impl Lock {
@@ -63,8 +65,29 @@ impl Lock {
         self.owner.as_ref().is_some_and(Resource::is_alive)
     }
 
-    pub fn wl_surface(&self) -> Option<&WlSurface> {
-        self.surface.as_ref().map(LockSurface::wl_surface)
+    /// The one that gets the keys while the user is on this screen.
+    pub fn focus(&self, output: &Output) -> Option<&WlSurface> {
+        let first = self.surfaces.first().map(|(_, s)| s.wl_surface());
+        self.on(output).or(first)
+    }
+
+    fn on(&self, output: &Output) -> Option<&WlSurface> {
+        let of = self.surfaces.iter().find(|(o, _)| o == output);
+        of.map(|(_, s)| s.wl_surface())
+    }
+
+    /// The screen a surface of the lock screen is for.
+    pub fn monitor(&self, surface: &WlSurface) -> Option<&Output> {
+        let of = self
+            .surfaces
+            .iter()
+            .find(|(_, s)| s.wl_surface() == surface);
+        of.map(|(output, _)| output)
+    }
+
+    /// A screen is gone.
+    pub fn forget(&mut self, output: &Output) {
+        self.surfaces.retain(|(o, _)| o != output);
     }
 }
 
@@ -81,7 +104,10 @@ impl SessionLockHandler for State {
         let owner = asked.ext_session_lock().clone();
         self.lock.owner = Some(owner.clone());
         self.lock.asked = Some(asked);
-        self.lock.surface = None;
+        self.lock.surfaces.clear();
+        for monitor in &mut self.monitors {
+            monitor.veiled = false;
+        }
         self.let_all_go();
         let timer = Timer::from_duration(PATIENCE);
         let added = self.events.insert_source(timer, move |_, (), state| {
@@ -104,12 +130,16 @@ impl SessionLockHandler for State {
         self.come_back();
     }
 
-    fn new_surface(&mut self, surface: LockSurface, _: WlOutput) {
+    fn new_surface(&mut self, surface: LockSurface, on: WlOutput) {
         if self.lock.owner.as_ref() != Some(surface.ext_session_lock()) {
             return;
         }
-        self.output.enter(surface.wl_surface());
-        self.lock.surface = Some(surface);
+        let Some(output) = Output::from_resource(&on) else {
+            return;
+        };
+        output.enter(surface.wl_surface());
+        tell_scale(surface.wl_surface(), &output);
+        self.lock.surfaces.push((output, surface));
         // The first size is sent by Smithay after this
         self.size_lock();
         self.focus_keyboard();
@@ -162,74 +192,86 @@ impl State {
         if self.lock.asked.is_some() && !self.lock.is_owned() {
             self.give_up_lock();
         }
-        if self.lock.surface.as_ref().is_some_and(|s| !s.alive()) {
-            tracing::warn!("the lock screen is gone, the session stays locked");
-            self.lock.surface = None;
+        let before = self.lock.surfaces.len();
+        self.lock.surfaces.retain(|(_, s)| s.alive());
+        if self.lock.surfaces.len() < before {
+            if self.lock.surfaces.is_empty() {
+                tracing::warn!("the lock screen is gone, the session stays locked");
+            }
             self.come_back();
         }
     }
 
     /// Whether this was the lock screen.
     pub fn lock_committed(&mut self, surface: &WlSurface) -> bool {
-        if self.lock.wl_surface() != Some(surface) {
+        if self.lock.monitor(surface).is_none() {
             return false;
         }
-        let drawn = with_renderer_surface_state(surface, |s| s.buffer().is_some());
-        if drawn == Some(true) && !self.lock.hidden {
+        // On every screen at once, so that none stays behind
+        let mut all = self.monitors.iter().filter(|m| !m.absent);
+        let ready = all.all(|m| self.lock.on(&m.output).is_some_and(has_picture));
+        if ready && !self.lock.hidden {
             self.lock.hidden = true;
             self.come_back();
         }
         true
     }
 
-    /// The lock screen covers the whole output.
+    /// The lock screen covers every screen whole.
     pub fn size_lock(&self) {
-        let geometry = self.space.output_geometry(&self.output);
-        if let (Some(surface), Some(rect)) = (&self.lock.surface, geometry) {
-            let size = Size::from((rect.size.w.max(1) as u32, rect.size.h.max(1) as u32));
-            surface.with_pending_state(|state| state.size = Some(size));
+        for (output, surface) in &self.lock.surfaces {
+            if let Some(rect) = self.space.output_geometry(output) {
+                let size = Size::from((rect.size.w.max(1) as u32, rect.size.h.max(1) as u32));
+                surface.with_pending_state(|state| state.size = Some(size));
+            }
         }
     }
 
-    /// The output has another size.
+    /// A screen has another size.
     pub fn resize_lock(&self) {
         self.size_lock();
-        if let Some(surface) = &self.lock.surface {
+        for (output, surface) in &self.lock.surfaces {
+            tell_scale(surface.wl_surface(), output);
             surface.send_configure();
         }
     }
 
     pub fn lock_at(&self, at: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let surface = self.lock.wl_surface()?;
+        let output = self.output(self.desk.place_at(at.x, at.y));
+        let (surface, origin) = (self.lock.on(output)?, output.current_location());
         let kind = WindowSurfaceType::ALL;
-        let (surface, corner) = under_from_surface_tree(surface, at, (0, 0), kind)?;
+        let (surface, corner) = under_from_surface_tree(surface, at, origin, kind)?;
         Some((surface, corner.to_f64()))
     }
 
-    pub fn lock_pieces(&mut self, scale: f64, out: &mut Vec<Piece>) {
-        if let Some(surface) = self.lock.wl_surface() {
+    pub fn lock_pieces(&mut self, view: &View, out: &mut Vec<Piece>) {
+        if let Some(surface) = self.lock.on(&self.monitors[view.at].output) {
             out.extend(render_elements_from_surface_tree::<_, Piece>(
                 self.screen.renderer(),
                 surface,
                 (0, 0),
-                scale,
+                view.scale,
                 1.0,
                 Kind::Unspecified,
             ));
         }
     }
 
-    /// The picture is out.
-    pub fn lock_shown(&mut self) {
+    /// The picture of a screen is out. "Locked" is only said when none
+    /// shows the windows any more.
+    pub fn lock_shown(&mut self, at: usize) {
+        self.monitors[at].veiled |= self.lock.hides();
         if self.lock.hides()
+            && self.monitors.iter().all(|m| m.veiled || m.absent)
             && let Some(asked) = self.lock.asked.take()
         {
             self.lock.locked = true;
             asked.lock();
             tracing::info!("locked");
         }
-        if let Some(surface) = self.lock.wl_surface() {
-            let (output, time) = (&self.output, self.started.elapsed());
+        let output = self.output(at);
+        if let Some(surface) = self.lock.on(output) {
+            let (output, time) = (output, self.started.elapsed());
             send_frames_surface_tree(surface, output, time, Some(Duration::ZERO), |_, _| {
                 Some(output.clone())
             });

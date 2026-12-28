@@ -1,5 +1,6 @@
 //! Brings the windows of the programs to where the desk wants them.
 
+use smithay::backend::renderer::element::Id as ElementId;
 use smithay::desktop::{PopupManager, Window, layer_map_for_output};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as Xdg;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -10,6 +11,7 @@ use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgTople
 
 use crate::desk::{Edges, Id, Mode};
 use crate::glass::is_silent_glass;
+use crate::monitors::tell_scale;
 use crate::state::{Held, State};
 
 pub struct Known {
@@ -28,6 +30,10 @@ pub struct Known {
     pub glass: bool,
     /// Its entry in the list others choose a window from.
     pub listed: Option<ForeignToplevelHandle>,
+    /// The screen whose scale it was told.
+    pub told: Option<usize>,
+    /// The lines round it, known again in the next picture.
+    pub lines: [ElementId; 4],
 }
 
 impl Known {
@@ -65,6 +71,8 @@ impl State {
             ours: false,
             glass: false,
             listed: None,
+            told: None,
+            lines: std::array::from_fn(|_| ElementId::new()),
         };
         self.windows.insert(self.last_id, known);
     }
@@ -101,7 +109,7 @@ impl State {
         });
         if configured == Some(false) {
             // It chooses its own size, but not more than there is room for
-            let screen = self.desk.screen();
+            let screen = self.desk.places()[self.desk.here()].screen;
             top.with_pending_state(|state| {
                 state.bounds = Some(Size::from((screen.w as i32, screen.h as i32)));
             });
@@ -175,17 +183,21 @@ impl State {
         let shown: Vec<_> = self
             .desk
             .shown()
-            .map(|w| (w.id, w.mode, self.desk.rect(w)))
+            .map(|w| (w.id, w.mode, w.place(), self.desk.rect(w)))
             .collect();
         for (id, known) in &self.windows {
             if !shown.iter().any(|(s, ..)| s == id) {
                 self.space.unmap_elem(&known.window);
             }
         }
-        for (id, mode, rect) in shown {
-            let Some(known) = self.windows.get(&id) else {
+        for (id, mode, place, rect) in shown {
+            let Some(known) = self.windows.get_mut(&id) else {
                 continue;
             };
+            if known.told.replace(place) != Some(place) {
+                let output = &self.monitors[place].output;
+                tell_scale(known.toplevel().wl_surface(), output);
+            }
             let size = Size::from((rect.w as i32, rect.h as i32));
             let top = known.toplevel();
             top.with_pending_state(|state| {
@@ -237,7 +249,7 @@ impl State {
         let window = self.desk.focus().and_then(|id| self.windows.get(&id));
         let surface = window.map(|k| k.toplevel().wl_surface().clone());
         let surface = if self.lock.is_closed() {
-            self.lock.wl_surface().cloned()
+            self.lock.focus(self.output(self.desk.here())).cloned()
         } else {
             self.layer_focus().or(surface)
         };
@@ -253,9 +265,10 @@ impl State {
     pub fn dismiss_popups(&mut self) {
         let windows = self.windows.values();
         let mut roots: Vec<_> = windows.map(|k| k.toplevel().wl_surface().clone()).collect();
-        let layers = layer_map_for_output(&self.output);
-        roots.extend(layers.layers().map(|l| l.wl_surface().clone()));
-        drop(layers);
+        for monitor in &self.monitors {
+            let layers = layer_map_for_output(&monitor.output);
+            roots.extend(layers.layers().map(|l| l.wl_surface().clone()));
+        }
         for root in roots.iter().filter(|r| r.alive()) {
             for (popup, _) in PopupManager::popups_for_surface(root) {
                 let _ = PopupManager::dismiss_popup(root, &popup);

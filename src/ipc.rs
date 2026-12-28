@@ -19,14 +19,20 @@ use smithay::reexports::calloop::{Interest, LoopHandle, Mode as Readiness, PostA
 use smithay::reexports::wayland_server::Resource;
 
 use crate::capture::Source;
-use crate::desk::{SPACES, Win};
+use crate::desk::{Place, SPACES, Win};
 use crate::screen::turn_told;
 use crate::state::State;
 use crate::windows::Known;
 
 /// The name the shell gives the workspace of the minimised windows.
 const HIDDEN: &str = "niwoe-minimized";
-const HIDDEN_ID: u64 = 1000;
+/// The name it gives the part of a workspace on another screen than the
+/// main one, before the id of the one there.
+const PART: &str = "niwoe-next-";
+/// No screen gets so high a number.
+const HIDDEN_ID: u64 = u32::MAX as u64;
+/// From the workspaces of one screen to those of the next in the ids.
+const STEP: u64 = 16;
 /// Nothing the shell asks is longer.
 const LONGEST: usize = 1 << 16;
 
@@ -83,12 +89,8 @@ fn json(value: &impl serde::Serialize) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
-fn workspace_id(win: &Win) -> u64 {
-    if win.minimized {
-        HIDDEN_ID
-    } else {
-        win.space() as u64 + 1
-    }
+fn space_id(place: &Place, space: usize) -> u64 {
+    place.number * STEP + space as u64 + 1
 }
 
 impl State {
@@ -134,13 +136,14 @@ impl State {
         let reply = match request {
             Request::Version => Ok(Response::Version(env!("CARGO_PKG_VERSION").into())),
             Request::Outputs => {
-                let output = self.output_told();
-                Ok(Response::Outputs(HashMap::from([(
-                    output.name.clone(),
-                    output,
-                )])))
+                let there = (0..self.monitors.len()).filter(|at| !self.monitors[*at].absent);
+                let all = there.map(|at| self.output_told(at));
+                let all: HashMap<_, _> = all.map(|o| (o.name.clone(), o)).collect();
+                Ok(Response::Outputs(all))
             }
-            Request::FocusedOutput => Ok(Response::FocusedOutput(Some(self.output_told()))),
+            Request::FocusedOutput => Ok(Response::FocusedOutput(Some(
+                self.output_told(self.desk.here()),
+            ))),
             Request::Workspaces => Ok(Response::Workspaces(self.workspaces_told())),
             Request::Windows => Ok(Response::Windows(self.windows_told())),
             Request::FocusedWindow => {
@@ -182,8 +185,9 @@ impl State {
                 self.desk.toggle_fullscreen(id);
             }
             Action::FocusWorkspace { reference } => {
-                let space = self.space_of(&reference).ok_or_else(gone)?;
+                let (place, space) = self.space_of(&reference).ok_or_else(gone)?;
                 self.on_layer = None;
+                self.desk.be_on(place);
                 self.desk.go_to(space);
             }
             Action::MoveWindowToWorkspace {
@@ -195,7 +199,8 @@ impl State {
                 if is_hidden(&reference) {
                     self.desk.minimize(id);
                 } else {
-                    let space = self.space_of(&reference).ok_or_else(gone)?;
+                    let (place, space) = self.space_of(&reference).ok_or_else(gone)?;
+                    self.desk.move_over(id, place);
                     self.desk.send(id, space);
                     if focus {
                         self.desk.raise(id);
@@ -203,7 +208,8 @@ impl State {
                 }
             }
             Action::SetWorkspaceName { name, workspace } => {
-                let space = self.space_or_current(workspace.as_ref()).ok_or_else(gone)?;
+                let to = self.space_or_current(workspace.as_ref());
+                let (_, space) = to.ok_or_else(gone)?;
                 if name == HIDDEN {
                     self.desk.minimize_all_on(space);
                 } else {
@@ -212,7 +218,8 @@ impl State {
             }
             Action::UnsetWorkspaceName { reference } => {
                 if !reference.as_ref().is_some_and(is_hidden) {
-                    let space = self.space_or_current(reference.as_ref()).ok_or_else(gone)?;
+                    let to = self.space_or_current(reference.as_ref());
+                    let (_, space) = to.ok_or_else(gone)?;
                     self.desk.set_name(space, None);
                 }
             }
@@ -230,25 +237,35 @@ impl State {
         Ok(())
     }
 
-    fn space_of(&self, to: &To) -> Option<usize> {
-        let space = match to {
-            To::Id(id) => usize::try_from(*id).ok()?.checked_sub(1)?,
-            To::Index(index) => usize::from(*index).checked_sub(1)?,
-            To::Name(name) => (0..SPACES).find(|s| self.desk.name(*s) == Some(name))?,
+    /// The screen and the workspace on it.
+    fn space_of(&self, to: &To) -> Option<(usize, usize)> {
+        let places = self.desk.places();
+        let (place, space) = match to {
+            To::Id(id) => {
+                let place = places.iter().position(|p| p.number == id / STEP)?;
+                (place, usize::try_from(id % STEP).ok()?.checked_sub(1)?)
+            }
+            To::Index(index) => (self.desk.here(), usize::from(*index).checked_sub(1)?),
+            To::Name(name) => {
+                let space = (0..SPACES).find(|s| self.desk.name(*s) == Some(name))?;
+                (self.desk.here(), space)
+            }
         };
-        (space < SPACES).then_some(space)
+        (space < SPACES).then_some((place, space))
     }
 
-    fn space_or_current(&self, to: Option<&To>) -> Option<usize> {
-        to.map_or(Some(self.desk.current()), |to| self.space_of(to))
+    fn space_or_current(&self, to: Option<&To>) -> Option<(usize, usize)> {
+        let current = (self.desk.here(), self.desk.current());
+        to.map_or(Some(current), |to| self.space_of(to))
     }
 
     // ---- What there is -------------------------------------------------------
 
-    fn output_told(&self) -> Output {
-        let about = self.output.physical_properties();
-        let mode = self.output.current_mode();
-        let screen = self.desk.screen();
+    fn output_told(&self, at: usize) -> Output {
+        let output = self.output(at);
+        let about = output.physical_properties();
+        let mode = output.current_mode();
+        let screen = self.desk.places()[at].screen;
         let modes = mode.map(|m| Mode {
             width: m.size.w as u16,
             height: m.size.h as u16,
@@ -256,7 +273,7 @@ impl State {
             is_preferred: true,
         });
         Output {
-            name: self.output.name(),
+            name: output.name(),
             make: about.make,
             model: about.model,
             serial: None,
@@ -267,42 +284,53 @@ impl State {
             vrr_supported: false,
             vrr_enabled: false,
             logical: Some(LogicalOutput {
-                x: 0,
-                y: 0,
+                x: screen.x as i32,
+                y: screen.y as i32,
                 width: screen.w as u32,
                 height: screen.h as u32,
-                scale: self.output.current_scale().fractional_scale(),
-                transform: turn_told(self.output.current_transform()),
+                scale: output.current_scale().fractional_scale(),
+                transform: turn_told(output.current_transform()),
             }),
         }
     }
 
     fn workspaces_told(&self) -> Vec<Workspace> {
         let desk = &self.desk;
-        let one = |id, idx, name| Workspace {
+        let one = |id, idx, name, place: &Place| Workspace {
             id,
             idx,
             name,
-            output: Some(self.output.name()),
+            output: Some(place.name.clone()),
             is_urgent: false,
             is_active: false,
             is_focused: false,
             active_window_id: None,
         };
-        let mut all: Vec<_> = (0..desk.used())
-            .map(|space| {
-                let here = space == desk.current();
-                let on_it = |w: &&Win| w.space() == space && !w.minimized;
-                Workspace {
-                    is_active: here,
-                    is_focused: here,
+        let main = self.main_screen();
+        let mut order: Vec<_> = desk.places().iter().enumerate().collect();
+        order.sort_by_key(|(at, _)| *at != main);
+        let mut all = Vec::new();
+        for (at, place) in order {
+            for space in 0..desk.used() {
+                let seen = space == desk.current();
+                let on_it = |w: &&Win| w.place() == at && w.space() == space && !w.minimized;
+                let name = if at == main {
+                    desk.name(space).cloned()
+                } else {
+                    let whole = space_id(&desk.places()[main], space);
+                    Some(format!("{PART}{whole}"))
+                };
+                all.push(Workspace {
+                    is_active: seen,
+                    is_focused: seen && at == desk.here(),
                     active_window_id: desk.windows().iter().rfind(on_it).map(|w| w.id),
-                    ..one(space as u64 + 1, space as u8 + 1, desk.name(space).cloned())
-                }
-            })
-            .collect();
+                    ..one(space_id(place, space), space as u8 + 1, name, place)
+                });
+            }
+        }
         if desk.minimized().next().is_some() {
-            all.push(one(HIDDEN_ID, all.len() as u8 + 1, Some(HIDDEN.into())));
+            let (name, main) = (Some(HIDDEN.into()), &desk.places()[main]);
+            all.push(one(HIDDEN_ID, desk.used() as u8 + 1, name, main));
         }
         all
     }
@@ -315,14 +343,20 @@ impl State {
         all.into_iter()
             .filter_map(|(height, win)| {
                 let known = self.windows.get(&win.id)?;
+                let place = &self.desk.places()[win.place()];
                 let rect = self.desk.rect(win);
+                let corner = (rect.x - place.screen.x, rect.y - place.screen.y);
                 let (title, app_id) = known.names();
                 Some(Window {
                     id: win.id,
                     title,
                     app_id,
                     pid: self.pid(known),
-                    workspace_id: Some(workspace_id(win)),
+                    workspace_id: Some(if win.minimized {
+                        HIDDEN_ID
+                    } else {
+                        space_id(place, win.space())
+                    }),
                     is_focused: focus == Some(win.id),
                     is_floating: true,
                     is_urgent: false,
@@ -330,7 +364,7 @@ impl State {
                         pos_in_scrolling_layout: None,
                         tile_size: (rect.w, rect.h),
                         window_size: (rect.w as i32, rect.h as i32),
-                        tile_pos_in_workspace_view: Some((rect.x, rect.y)),
+                        tile_pos_in_workspace_view: Some(corner),
                         window_offset_in_tile: (0.0, 0.0),
                     },
                     // Not a time, but the order they lie in
@@ -350,9 +384,12 @@ impl State {
             session_id: shared.number,
             kind: CastKind::PipeWire,
             target: match shared.source {
-                Source::Screen => CastTarget::Output {
-                    name: self.output.name(),
-                },
+                Source::Screen(number) => {
+                    let mut places = self.desk.places().iter();
+                    let place = places.find(|p| p.number == number);
+                    let name = place.map(|p| p.name.clone()).unwrap_or_default();
+                    CastTarget::Output { name }
+                }
                 Source::Window(id) => CastTarget::Window { id },
             },
             is_dynamic_target: false,

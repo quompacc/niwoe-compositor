@@ -2,8 +2,8 @@
 //! programs that touch neither the desktop nor its input.
 //!
 //! One command per line: `spawn PROGRAM`, `wait MS`, `move X Y`,
-//! `press`/`release` (`right`), `super on|off`, `key CODE`, `shot FILE`,
-//! `list`. Coordinates are logical pixels of the unturned screen, codes those of the kernel.
+//! `press`/`release` (`right`), `super on|off`, `key CODE`, `shot FILE [SCREEN]`,
+//! `list`, `scale N`, `plug NAME WxH`, `unplug NAME`. Coordinates are logical pixels of the unturned screen, codes those of the kernel.
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use smithay::backend::input::{ButtonState, InputTime, KeyState};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
-use smithay::output::{Mode, Scale};
+use smithay::output::{Mode, Output, Scale};
 use smithay::reexports::calloop::EventLoop;
 use smithay::utils::{Rectangle, Transform};
 
@@ -36,19 +36,8 @@ fn renderer() -> Fallible<GlesRenderer> {
 
 pub fn run(script: &str) -> Fallible {
     let mut event_loop: EventLoop<State> = EventLoop::try_new()?;
-    let output = crate::nested::output("probe");
-    let mode = Mode {
-        size: SIZE.into(),
-        refresh: 60_000,
-    };
-    let scale = Some(Scale::Integer(1));
-    output.change_current_state(
-        Some(mode),
-        Some(Transform::Normal),
-        scale,
-        Some((0, 0).into()),
-    );
-    let mut state = State::new(&event_loop, Screen::Hidden(Box::new(renderer()?)), output)?;
+    let mut state = State::new(&event_loop, Screen::Hidden(Box::new(renderer()?)))?;
+    state.add_monitor(screen("probe", SIZE));
     let text = std::fs::read_to_string(script)?;
     for line in text
         .lines()
@@ -60,8 +49,11 @@ pub fn run(script: &str) -> Fallible {
         let end = Instant::now() + Duration::from_millis(wait);
         while Instant::now() < end {
             event_loop.dispatch(Some(Duration::from_millis(5)), &mut state)?;
-            if state.dirty {
-                draw(&mut state, None)?;
+            state.spread_dirt();
+            for at in 0..state.monitors.len() {
+                if state.monitors[at].redraw {
+                    draw(&mut state, at, None)?;
+                }
             }
             state.tidy();
         }
@@ -71,6 +63,17 @@ pub fn run(script: &str) -> Fallible {
     }
     state.tidy();
     Ok(())
+}
+
+fn screen(name: &str, size: (i32, i32)) -> Output {
+    let output = crate::nested::output(name);
+    let mode = Mode {
+        size: size.into(),
+        refresh: 60_000,
+    };
+    let scale = Some(Scale::Integer(1));
+    output.change_current_state(Some(mode), Some(Transform::Normal), scale, None);
+    output
 }
 
 fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
@@ -98,10 +101,25 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
         }
         "scale" => {
             let scale = Some(Scale::Fractional(rest.parse()?));
-            state.output.change_current_state(None, None, scale, None);
-            state.screen_changed();
+            state
+                .output(0)
+                .change_current_state(None, None, scale, None);
+            state.lay_out_screens();
         }
-        "shot" => draw(state, Some(rest))?,
+        "plug" => {
+            let (name, size) = rest.split_once(' ').ok_or("plug NAME WxH")?;
+            let (w, h) = size.split_once('x').ok_or("plug NAME WxH")?;
+            state.add_monitor(screen(name, (w.parse()?, h.parse()?)));
+        }
+        "unplug" => {
+            let at = state.monitor_named(rest).ok_or("no such screen")?;
+            let output = state.output(at).clone();
+            state.remove_monitor(&output);
+        }
+        "shot" => {
+            let (file, name) = rest.split_once(' ').unwrap_or((rest, ""));
+            draw(state, state.monitor_named(name).unwrap_or(0), Some(file))?;
+        }
         "list" => {
             for win in state.desk.shown() {
                 let r = state.desk.rect(win);
@@ -116,19 +134,21 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
     Ok(())
 }
 
-fn draw(state: &mut State, file: Option<&str>) -> Fallible {
-    let pieces = state.pieces();
-    let mut damage = OutputDamageTracker::from_output(&state.output);
+fn draw(state: &mut State, at: usize, file: Option<&str>) -> Fallible {
+    let pieces = state.pieces(at);
+    let mut damage = OutputDamageTracker::from_output(state.output(at));
+    let mode = state.output(at).current_mode().ok_or("no mode")?;
+    let (w, h) = (mode.size.w, mode.size.h);
     let ground = state.ground();
     let renderer = state.screen.renderer();
-    let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, SIZE.into())?;
+    let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, (w, h).into())?;
     let mut target = renderer.bind(&mut texture)?;
     damage.render_output(renderer, &mut target, 0, &pieces, ground)?;
     if let Some(file) = file {
-        let all = Rectangle::from_size(SIZE.into());
+        let all = Rectangle::from_size((w, h).into());
         let copy = renderer.copy_framebuffer(&target, all, Fourcc::Abgr8888)?;
         let bytes = renderer.map_texture(&copy)?;
-        let mut out = format!("P6 {} {} 255\n", SIZE.0, SIZE.1).into_bytes();
+        let mut out = format!("P6 {w} {h} 255\n").into_bytes();
         out.extend(
             bytes
                 .as_chunks::<4>()
@@ -139,6 +159,6 @@ fn draw(state: &mut State, file: Option<&str>) -> Fallible {
         std::fs::write(file, out)?;
     }
     drop(target);
-    state.shown();
+    state.shown(at);
     Ok(())
 }

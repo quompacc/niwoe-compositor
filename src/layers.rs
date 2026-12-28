@@ -12,6 +12,7 @@ use smithay::wayland::shell::wlr_layer::{
 };
 
 use crate::desk::Mode;
+use crate::monitors::{View, tell_scale};
 use crate::scene::Piece;
 use crate::state::State;
 
@@ -26,28 +27,31 @@ impl WlrLayerShellHandler for State {
     fn new_layer_surface(
         &mut self,
         surface: Surface,
-        _: Option<WlOutput>,
+        on: Option<WlOutput>,
         _: Layer,
         namespace: String,
     ) {
+        let output = self.output(self.monitor_asked(on.as_ref()));
         let layer = LayerSurface::new(surface, namespace);
-        if let Err(error) = layer_map_for_output(&self.output).map_layer(&layer) {
+        tell_scale(layer.wl_surface(), output);
+        if let Err(error) = layer_map_for_output(output).map_layer(&layer) {
             tracing::warn!("a surface of the shell has no place: {error}");
         }
     }
 
     fn layer_destroyed(&mut self, surface: Surface) {
         let is_it = |l: &&LayerSurface| *l.layer_surface() == surface;
-        let mut map = layer_map_for_output(&self.output);
-        let known = map.layers().find(is_it).cloned();
-        if let Some(layer) = known {
-            map.unmap_layer(&layer);
+        for monitor in &self.monitors {
+            let mut map = layer_map_for_output(&monitor.output);
+            let known = map.layers().find(is_it).cloned();
+            if let Some(layer) = known {
+                map.unmap_layer(&layer);
+            }
         }
-        drop(map);
         if self.on_layer.as_ref().is_some_and(|l| is_it(&l)) {
             self.on_layer = None;
         }
-        self.screen_changed();
+        self.screens_changed();
     }
 }
 
@@ -59,7 +63,10 @@ fn is_shown(layer: &LayerSurface) -> bool {
 impl State {
     /// The shell drew something new, or wants another place.
     pub fn layer_committed(&mut self, surface: &WlSurface) {
-        let mut map = layer_map_for_output(&self.output);
+        let Some(at) = self.layer_monitor(surface) else {
+            return;
+        };
+        let mut map = layer_map_for_output(self.output(at));
         let Some(layer) = map.layer_for_surface(surface, Kind::TOPLEVEL).cloned() else {
             return;
         };
@@ -75,20 +82,31 @@ impl State {
             layer.layer_surface().send_configure();
         }
         if zone != before {
-            self.screen_changed();
+            self.screens_changed();
         } else {
             self.focus_keyboard();
         }
     }
 
-    /// Where a surface of the shell is on the screen.
-    pub fn layer_place(&self, surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
-        let map = layer_map_for_output(&self.output);
-        map.layer_geometry(map.layer_for_surface(surface, Kind::TOPLEVEL)?)
+    /// The screen a surface of the shell is on.
+    pub fn layer_monitor(&self, surface: &WlSurface) -> Option<usize> {
+        self.monitors.iter().position(|monitor| {
+            let map = layer_map_for_output(&monitor.output);
+            map.layer_for_surface(surface, Kind::TOPLEVEL).is_some()
+        })
     }
 
-    fn has_fullscreen(&self) -> bool {
-        let top = self.desk.shown().next_back();
+    /// Where a surface of the shell is on the desk.
+    pub fn layer_place(&self, surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
+        let output = self.output(self.layer_monitor(surface)?);
+        let map = layer_map_for_output(output);
+        let mut place = map.layer_geometry(map.layer_for_surface(surface, Kind::TOPLEVEL)?)?;
+        place.loc += output.current_location();
+        Some(place)
+    }
+
+    pub fn has_fullscreen(&self, place: usize) -> bool {
+        let top = self.desk.shown_on(place).next_back();
         top.is_some_and(|w| w.mode == Mode::Fullscreen)
     }
 
@@ -99,19 +117,22 @@ impl State {
         at: Point<f64, Logical>,
         kind: Kind,
     ) -> Option<(LayerSurface, Found)> {
-        let map = layer_map_for_output(&self.output);
+        let output = self.output(self.desk.place_at(at.x, at.y));
+        let origin = output.current_location();
+        let at = at - origin.to_f64();
+        let map = layer_map_for_output(output);
         layers.iter().find_map(|layer| {
             map.layers_on(*layer).rev().find_map(|one| {
                 let corner = map.layer_geometry(one)?.loc;
                 // Only where it takes input: much of a surface may not
                 let (surface, offset) = one.surface_under(at - corner.to_f64(), kind)?;
-                Some((one.clone(), (surface, (offset + corner).to_f64())))
+                Some((one.clone(), (surface, (offset + corner + origin).to_f64())))
             })
         })
     }
 
-    fn front(&self) -> &'static [Layer] {
-        if self.has_fullscreen() {
+    fn front(&self, at: Point<f64, Logical>) -> &'static [Layer] {
+        if self.has_fullscreen(self.desk.place_at(at.x, at.y)) {
             &[Layer::Overlay]
         } else {
             &[Layer::Overlay, Layer::Top]
@@ -120,7 +141,7 @@ impl State {
 
     /// Something of the shell that lies over the windows.
     pub fn front_layer_at(&self, at: Point<f64, Logical>) -> Option<Found> {
-        self.find_layer(self.front(), at, Kind::ALL).map(|l| l.1)
+        self.find_layer(self.front(at), at, Kind::ALL).map(|l| l.1)
     }
 
     /// Anything of the shell, where no window is in between.
@@ -132,7 +153,7 @@ impl State {
     }
 
     pub fn layer_menu_at(&self, at: Point<f64, Logical>) -> bool {
-        self.find_layer(self.front(), at, Kind::POPUP).is_some()
+        self.find_layer(self.front(at), at, Kind::POPUP).is_some()
     }
 
     /// A press on the shell gives it the keys if it wants them.
@@ -148,31 +169,35 @@ impl State {
 
     /// The surface of the shell the keys go to, if any.
     pub fn layer_focus(&self) -> Option<WlSurface> {
-        let map = layer_map_for_output(&self.output);
         let exclusive = |l: &&LayerSurface| {
             let wants = l.cached_state().keyboard_interactivity;
             wants == KeyboardInteractivity::Exclusive && is_shown(l)
         };
-        let mut front = [Layer::Overlay, Layer::Top].into_iter();
-        let first = front.find_map(|layer| map.layers_on(layer).rev().find(exclusive));
-        let clicked = self.on_layer.as_ref().filter(|l| {
+        let on = |at: usize| {
+            let map = layer_map_for_output(self.output(at));
+            let mut front = [Layer::Overlay, Layer::Top].into_iter();
+            front.find_map(|layer| map.layers_on(layer).rev().find(exclusive).cloned())
+        };
+        // First where the user is
+        let first = on(self.desk.here()).or_else(|| (0..self.monitors.len()).find_map(on));
+        let clicked = self.on_layer.clone().filter(|l| {
             let wants = l.cached_state().keyboard_interactivity;
             wants != KeyboardInteractivity::None && is_shown(l)
         });
         first.or(clicked).map(|l| l.wl_surface().clone())
     }
 
-    pub fn layer_pieces(&mut self, layer: Layer, scale: f64, out: &mut Vec<Piece>) {
-        let map = layer_map_for_output(&self.output);
+    pub fn layer_pieces(&mut self, layer: Layer, view: &View, out: &mut Vec<Piece>) {
+        let map = layer_map_for_output(&self.monitors[view.at].output);
         let renderer = self.screen.renderer();
         for one in map.layers_on(layer).rev() {
             let Some(place) = map.layer_geometry(one) else {
                 continue;
             };
-            let at = place.loc.to_physical_precise_round(scale);
+            let at = place.loc.to_physical_precise_round(view.scale);
             let (root, none) = (one.wl_surface(), Point::default());
             self.glass
-                .surface(renderer, root, none, at, scale, None, out);
+                .surface(renderer, root, none, at, view, None, out);
         }
     }
 }

@@ -13,10 +13,14 @@ use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceD
 use smithay::utils::{IsAlive, Logical, Physical, Point, Rectangle, Size, Transform};
 use smithay::wayland::compositor::with_states;
 
+use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::State;
 
-/// The shape read last.
+/// So many shapes are kept, since the pointer changes back and forth.
+const KEPT: usize = 8;
+
+/// A shape read from its theme.
 pub struct Drawn {
     icon: CursorIcon,
     /// Pixels.
@@ -53,7 +57,12 @@ impl Drawn {
 
 impl State {
     /// The pointer some programs draw themselves.
-    pub fn program_pointer(&mut self, corner: Point<i32, Physical>, out: &mut Vec<Piece>) {
+    pub fn program_pointer(
+        &mut self,
+        view: &View,
+        corner: Point<i32, Physical>,
+        out: &mut Vec<Piece>,
+    ) {
         let CursorImageStatus::Surface(surface) = &self.cursor else {
             return;
         };
@@ -69,14 +78,13 @@ impl State {
             let data = states.data_map.get::<CursorImageSurfaceData>();
             data.and_then(|d| d.lock().ok().map(|d| d.hotspot))
         });
-        let scale = self.output.current_scale().fractional_scale();
         let at = pointer.current_location() - hotspot.unwrap_or_default().to_f64();
-        let at = at.to_physical(scale).to_i32_round::<i32>() - corner;
+        let at = view.px(at) - corner;
         out.extend(render_elements_from_surface_tree::<_, Piece>(
             self.screen.renderer(),
             &surface,
             at,
-            scale,
+            view.scale,
             1.0,
             Kind::Cursor,
         ));
@@ -84,24 +92,39 @@ impl State {
 
     /// The pointer whoever draws it. `corner` is where the picture begins
     /// on the screen.
-    pub fn whole_pointer(&mut self, corner: Point<i32, Physical>, out: &mut Vec<Piece>) {
-        self.program_pointer(corner, out);
+    pub fn whole_pointer(
+        &mut self,
+        view: &View,
+        corner: Point<i32, Physical>,
+        out: &mut Vec<Piece>,
+    ) {
+        self.program_pointer(view, corner, out);
         let (CursorImageStatus::Named(icon), Some(pointer)) =
             (&self.cursor, self.seat.get_pointer())
         else {
             return;
         };
-        let (icon, scale) = (*icon, self.output.current_scale().fractional_scale());
+        let (icon, scale, at) = (*icon, view.scale, pointer.current_location());
+        if !view
+            .screen
+            .grown(f64::from(self.look.cursor.size))
+            .contains(at.x, at.y)
+        {
+            return;
+        }
         let size = (f64::from(self.look.cursor.size) * scale).round() as u32;
-        let known = self.drawn_cursor.take();
-        self.drawn_cursor = known
-            .filter(|d| d.icon == icon && d.size == size)
-            .or_else(|| Drawn::read(&self.look.cursor.theme, icon, size));
-        let Some(drawn) = &self.drawn_cursor else {
+        let fits = |d: &Drawn| d.icon == icon && d.size == size;
+        if !self.drawn_cursors.iter().any(fits) {
+            let drawn = Drawn::read(&self.look.cursor.theme, icon, size);
+            self.drawn_cursors.extend(drawn);
+            if self.drawn_cursors.len() > KEPT {
+                self.drawn_cursors.remove(0);
+            }
+        }
+        let Some(drawn) = self.drawn_cursors.iter().find(|d| fits(d)) else {
             return;
         };
-        let at = pointer.current_location().to_physical(scale);
-        let at = at.to_i32_round::<i32>() - corner;
+        let at = view.px(at) - corner;
         let at = Point::<i32, Physical>::from((
             at.x - drawn.hotspot.0 as i32,
             at.y - drawn.hotspot.1 as i32,

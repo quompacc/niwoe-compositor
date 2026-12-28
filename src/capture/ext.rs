@@ -197,10 +197,11 @@ impl OutputCaptureSourceHandler for State {
     }
 
     fn output_source_created(&mut self, source: ImageCaptureSource, output: &Output) {
-        if *output == self.output {
+        if let Some(at) = self.monitor_of(output) {
+            let number = self.desk.places()[at].number;
             source
                 .user_data()
-                .insert_if_missing_threadsafe(|| Source::Screen);
+                .insert_if_missing_threadsafe(|| Source::Screen(number));
         }
     }
 }

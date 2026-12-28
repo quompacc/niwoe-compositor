@@ -14,6 +14,7 @@ mod ipc;
 mod layers;
 mod lock;
 mod look;
+mod monitors;
 mod nested;
 mod paint;
 mod probe;

@@ -4,6 +4,7 @@
 //! over it.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -27,6 +28,7 @@ use smithay::wayland::background_effect::{
 };
 use smithay::wayland::compositor::{RectangleKind, RegionAttributes, with_states};
 
+use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::State;
 
@@ -77,10 +79,11 @@ impl Glass {
         root: &WlSurface,
         origin: Point<i32, Logical>,
         at: Point<i32, Physical>,
-        scale: f64,
+        view: &View,
         whole: Option<Rectangle<i32, Logical>>,
         out: &mut Vec<Piece>,
     ) {
+        let scale = view.scale;
         let mut add = |surface: &WlSurface, at, whole| {
             let pieces: Vec<Piece> = render_elements_from_surface_tree(
                 renderer,
@@ -93,7 +96,7 @@ impl Glass {
             // A closed menu keeps its region, but shows nothing
             if !pieces.is_empty() {
                 out.extend(pieces);
-                out.extend(self.behind(surface, at, scale, whole).map(Piece::from));
+                out.extend(self.behind(surface, at, view, whole).map(Piece::from));
             }
         };
         for (popup, offset) in PopupManager::popups_for_surface(root) {
@@ -111,11 +114,11 @@ impl Glass {
     pub fn again(
         &self,
         under: &Under,
-        scale: f64,
+        view: &View,
         id: Id,
         part: Rectangle<i32, Physical>,
     ) -> Option<Pane> {
-        let pane = self.behind(&under.surface, under.at, scale, under.whole)?;
+        let pane = self.behind(&under.surface, under.at, view, under.whole)?;
         let covered = pane.parts.iter().any(|glass| glass.contains_rect(part));
         covered.then(|| Pane {
             id,
@@ -131,7 +134,7 @@ impl Glass {
         &self,
         surface: &WlSurface,
         at: Point<i32, Physical>,
-        scale: f64,
+        view: &View,
         whole: Option<Rectangle<i32, Logical>>,
     ) -> Option<Pane> {
         let (asked, kept) = with_states(surface, |states| {
@@ -141,11 +144,17 @@ impl Glass {
             let asked = cached.current().blur_region.as_ref().map(rects);
             (
                 asked,
-                states.data_map.get_or_insert(Shared::default).clone(),
+                states
+                    .data_map
+                    .get_or_insert(PerScreen::default)
+                    .borrow_mut()
+                    .entry(view.number)
+                    .or_default()
+                    .clone(),
             )
         });
         let parts = asked.or_else(|| whole.map(|all| vec![all]))?;
-        let parts = parts.iter().map(|r| placed(*r, at, scale)).collect();
+        let parts = parts.iter().map(|r| placed(*r, at, view.scale)).collect();
         // One pane per surface, known again in the next picture
         self.pane(
             Id::from_wayland_resource(surface).namespaced(0),
@@ -290,6 +299,9 @@ pub struct Pane {
 
 /// The blur of one glass, for all who show it.
 pub type Shared = Rc<RefCell<Kept>>;
+
+/// A surface may lie on two screens at once.
+type PerScreen = RefCell<HashMap<u64, Shared>>;
 
 /// Kept from picture to picture, as long as nothing behind it changes.
 #[derive(Debug, Default)]

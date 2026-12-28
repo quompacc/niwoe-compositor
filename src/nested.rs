@@ -39,25 +39,24 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         damage: OutputDamageTracker::from_output(&output),
         texture: None,
     };
-    let mut state = State::new(&event_loop, Screen::Nested(Box::new(backend)), output)?;
+    let mut state = State::new(&event_loop, Screen::Nested(Box::new(backend)))?;
+    state.add_monitor(output);
     tracing::info!("programs connect to {}", state.socket);
 
     event_loop
         .handle()
         .insert_source(events, move |event, _, state| match event {
-            WinitEvent::Resized { size, scale_factor } => {
-                let natural = Scale::Fractional(scale_factor);
-                let scale = (!state.is_scale_chosen()).then_some(natural);
-                let output = &state.output;
-                output.change_current_state(Some(mode(size)), None, scale, None);
-                state.screen_changed();
+            WinitEvent::Resized { size, .. } => {
+                let output = state.output(0);
+                output.change_current_state(Some(mode(size)), None, None, None);
+                state.use_kept_screens();
             }
             WinitEvent::Input(event) => state.input(event),
             WinitEvent::Redraw => {
                 if let Err(error) = canvas.draw(state) {
                     tracing::error!("no picture: {error}");
                     // Again with the next change, not at once and for ever
-                    state.dirty = false;
+                    state.monitors[0].redraw = false;
                 }
             }
             WinitEvent::CloseRequested => state.signal.stop(),
@@ -67,7 +66,8 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         state.spawn(program);
     }
     event_loop.run(None, &mut state, |state| {
-        if state.dirty
+        state.spread_dirt();
+        if state.monitors[0].redraw
             && let Screen::Nested(backend) = &state.screen
         {
             backend.window().request_redraw();
@@ -86,7 +86,7 @@ struct Canvas {
 
 impl Canvas {
     fn draw(&mut self, state: &mut State) -> Result<(), Box<dyn std::error::Error>> {
-        let pieces = state.pieces();
+        let pieces = state.pieces(0);
         let ground = state.ground();
         let Screen::Nested(backend) = &mut state.screen else {
             return Ok(());
@@ -118,7 +118,7 @@ impl Canvas {
             let _ = frame.finish()?;
         }
         backend.submit(Some(&[all]))?;
-        state.shown();
+        state.shown(0);
         Ok(())
     }
 }

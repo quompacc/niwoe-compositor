@@ -54,12 +54,15 @@ impl Desk {
             }
             held.loose = true;
         }
+        // The window belongs to the screen the pointer is on
+        let place = self.place_at(x, y);
+        self.move_over(held.id, place);
         let column = self.get(held.id).is_some_and(|w| self.is_column(w));
         if column {
             self.change_turn(held.id, x);
             return None;
         }
-        let (screen, top) = (self.screen, self.room.y);
+        let (screen, top) = (self.places[place].screen, self.places[place].room.y);
         let win = self.get_mut(held.id)?;
         // Taken from its place it gets back its own size, under the pointer
         win.mode = Mode::Free;
@@ -74,7 +77,7 @@ impl Desk {
         if !held.loose || column {
             return;
         }
-        match drop_at(&self.screen, x, y) {
+        match drop_at(&self.places[self.place_at(x, y)].screen, x, y) {
             Some(Drop::Zone(zone)) => self.set_mode(held.id, Mode::Snapped(zone)),
             Some(Drop::Fill) => self.set_mode(held.id, Mode::Filled),
             None => {}
@@ -83,10 +86,8 @@ impl Desk {
 
     /// A held column changes places with the one under the pointer.
     fn change_turn(&mut self, id: Id, x: f64) {
-        let Some(space) = self.get(id).map(|w| w.space) else {
-            return;
-        };
-        let under = self.columns(space).into_iter().find(|w| {
+        let Some(win) = self.get(id) else { return };
+        let under = self.columns(win).into_iter().find(|w| {
             let rect = self.rect(w);
             x >= rect.x && x < rect.right()
         });
@@ -110,7 +111,7 @@ impl Desk {
         let mut pair = None;
         let mut unit = 1.0;
         if self.is_column(win) {
-            let all = self.columns(win.space);
+            let all = self.columns(win);
             let at = all.iter().position(|w| w.id == id)?;
             let next = if edges.left {
                 at.checked_sub(1)
@@ -126,7 +127,7 @@ impl Desk {
             edges,
             from: (x, y),
             rect: self.rect(win),
-            split: self.spaces[win.space].split,
+            split: self.space_of(win).split,
             pair,
             unit,
         })
@@ -138,7 +139,7 @@ impl Desk {
         match win.mode {
             Mode::Snapped(zone) => {
                 // The place where they meet moves, so the neighbour gives way
-                let (area, space) = (self.area(), win.space);
+                let (area, place, space) = (self.area(win.place), win.place, win.space);
                 let across = if zone.is_left() {
                     held.edges.right
                 } else {
@@ -149,12 +150,12 @@ impl Desk {
                 } else {
                     held.edges.top
                 };
-                let least = self.least_parts(space, &area);
+                let least = self.least_parts(place, space, &area);
                 let part = |from: f64, by: f64, [low, high]: [f64; 2]| {
                     // When both sides need more than there is, the first wins
                     (from + by).min(1.0 - high).max(low)
                 };
-                let split = &mut self.spaces[space].split;
+                let split = &mut self.places[place].spaces[space].split;
                 if across {
                     split.0 = part(held.split.0, dx / area.w, least[0]);
                 }
@@ -164,7 +165,7 @@ impl Desk {
             }
             Mode::Free if self.is_column(win) => self.resize_column(held, dx),
             Mode::Free => {
-                let least = win.least;
+                let (least, top) = (win.least, self.places[win.place].room.y);
                 let from = held.rect;
                 let mut to = from;
                 if held.edges.right {
@@ -178,7 +179,7 @@ impl Desk {
                     to.x = from.right() - to.w;
                 }
                 if held.edges.top {
-                    let most = from.bottom() - self.room.y;
+                    let most = from.bottom() - top;
                     to.h = (from.h - dy).max(least.1).min(most).round();
                     to.y = from.bottom() - to.h;
                 }
@@ -192,9 +193,10 @@ impl Desk {
 
     /// The least parts of the desk that the windows at its sides need: left
     /// and right, top and bottom.
-    fn least_parts(&self, space: usize, area: &Rect) -> [[f64; 2]; 2] {
+    fn least_parts(&self, place: usize, space: usize, area: &Rect) -> [[f64; 2]; 2] {
         let mut out = [[LEAST_PART; 2]; 2];
-        for win in self.windows.iter().filter(|w| w.space == space) {
+        let on = |w: &&super::Win| w.place == place && w.space == space;
+        for win in self.windows.iter().filter(on) {
             let Mode::Snapped(zone) = win.mode else {
                 continue;
             };
@@ -235,14 +237,14 @@ impl Desk {
         let Some(win) = self.get(id) else { return };
         let left = match win.mode {
             Mode::Snapped(zone) => !zone.is_left(),
-            _ => self.is_column(win) && self.columns(win.space).last().is_some_and(|w| w.id == id),
+            _ => self.is_column(win) && self.columns(win).last().is_some_and(|w| w.id == id),
         };
         let edges = Edges {
             left,
             right: !left,
             ..Edges::default()
         };
-        let by = (self.room.w - 2.0 * self.gap) * part;
+        let by = self.area(win.place).w * part;
         if let Some(held) = self.begin_resize(id, edges, 0.0, 0.0) {
             self.resize_to(&held, if left { -by } else { by }, 0.0);
         }

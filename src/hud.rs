@@ -95,12 +95,13 @@ pub fn bar_rect(window: &Rect) -> Rect {
 
 pub fn chips_rect(desk: &Desk) -> Option<Rect> {
     let count = desk.minimized().count();
-    let room = desk.room();
+    let on = &desk.places()[desk.here()];
+    let room = on.room;
     let (w, h) = bar_size(count);
     let x = (room.x + (room.w - w) / 2.0).round();
     let y = room.bottom() - h;
     // The taskbar of the shell shows them already
-    (count > 0 && room == desk.screen()).then(|| Rect::new(x, y, w, h))
+    (count > 0 && room == on.screen).then(|| Rect::new(x, y, w, h))
 }
 
 impl Hud {

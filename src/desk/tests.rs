@@ -1,5 +1,11 @@
 /// What a new desk has.
 const GAP: f64 = 8.0;
+const WHOLE: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    w: 1600.0,
+    h: 900.0,
+};
 
 use super::*;
 
@@ -47,11 +53,11 @@ fn a_window_opens_where_the_user_is_and_moves_no_other() {
     assert_eq!(rect(&desk, 1), before);
     desk.go_to(3);
     desk.open(3, (500.0, 300.0), None);
-    assert_eq!((desk.current, desk.focus()), (3, Some(3)));
+    assert_eq!((desk.current(), desk.focus()), (3, Some(3)));
     assert_eq!(desk.shown().count(), 1);
     // Closing the last one leaves the user where he is
     desk.close(3);
-    assert_eq!((desk.current, desk.focus()), (3, None));
+    assert_eq!((desk.current(), desk.focus()), (3, None));
 }
 
 #[test]
@@ -103,7 +109,7 @@ fn a_window_taken_from_its_place_gets_its_size_back() {
     let mut desk = desk(1);
     let was = rect(&desk, 1);
     drag(&mut desk, 1, (800.0, 300.0), (800.0, 1.0));
-    assert_eq!(rect(&desk, 1), desk.screen());
+    assert_eq!(rect(&desk, 1), WHOLE);
     drag(&mut desk, 1, (1200.0, 5.0), (1200.0, 300.0));
     let now = rect(&desk, 1);
     assert_eq!((now.w, now.h), (was.w, was.h));
@@ -111,7 +117,7 @@ fn a_window_taken_from_its_place_gets_its_size_back() {
     // A click alone does not move it
     desk.toggle_fill(1);
     drag(&mut desk, 1, (800.0, 300.0), (802.0, 302.0));
-    assert_eq!(rect(&desk, 1), desk.screen());
+    assert_eq!(rect(&desk, 1), WHOLE);
     desk.toggle_fill(1);
     assert_eq!(rect(&desk, 1), now);
 }
@@ -144,7 +150,7 @@ fn minimized_windows_come_back() {
     assert_eq!((desk.focus(), desk.minimized().count()), (Some(1), 1));
     desk.go_to(4);
     desk.raise(2);
-    assert_eq!((desk.current, desk.focus()), (0, Some(2)));
+    assert_eq!((desk.current(), desk.focus()), (0, Some(2)));
     assert_eq!(desk.minimized().count(), 0);
 }
 
@@ -162,7 +168,7 @@ fn keys_do_what_the_mouse_does() {
     desk.push(1, 1, 0);
     assert_eq!(rect(&desk, 1), free);
     desk.push(1, 0, -1);
-    assert_eq!(rect(&desk, 1), desk.screen());
+    assert_eq!(rect(&desk, 1), WHOLE);
 }
 
 #[test]
@@ -183,8 +189,8 @@ fn the_edge_is_found_beside_the_window() {
 #[test]
 fn a_bar_keeps_its_room() {
     let mut desk = desk(0);
-    let screen = Rect::new(0.0, 0.0, 1600.0, 900.0);
-    desk.set_screen(screen, Rect::new(0.0, 0.0, 1600.0, 856.0));
+    let room = Rect::new(0.0, 0.0, 1600.0, 856.0);
+    desk.set_screens(&[(String::new(), WHOLE, room)]);
     desk.open(1, (400.0, 300.0), None);
     desk.toggle_fill(1);
     assert_eq!(rect(&desk, 1).h, 856.0);
