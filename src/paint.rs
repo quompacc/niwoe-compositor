@@ -3,7 +3,7 @@
 
 use niwoe_scene::draw;
 use niwoe_scene::kit::{self, Rect};
-use niwoe_tokens::{Color, FileDialog, Files, Palette};
+use niwoe_tokens::{Color, FileDialog, Palette, WindowBar};
 use niwoe_ui::scale::{self, Scale};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{
@@ -17,10 +17,8 @@ use tiny_skia::{PathBuilder, Pixmap, PixmapMut};
 use crate::glass::Glass;
 use crate::scene::Piece;
 
-/// The buttons are those of the file manager, to the pixel.
-pub const BAR: Files = Files::DEFAULT;
-/// Before the first and after the last of them.
-pub const BAR_END: f32 = BAR.tile_gap as f32 * 1.5;
+/// The buttons are those of every NIWOE program, to the pixel.
+pub const BAR: WindowBar = WindowBar::DEFAULT;
 
 pub struct Picture {
     /// Of the glass behind it.
@@ -87,10 +85,10 @@ pub fn ground(out: &mut PixmapMut, p: Palette, w: f64, h: f64) {
 
 /// A drawing on a field of 24, strokes as thick as those of the symbols.
 pub fn strokes(out: &mut PixmapMut, r: &Rect, ink: Color, lines: &[&[(f32, f32)]]) {
-    let part = BAR.button_icon as f32 / 24.0;
+    let part = BAR.icon as f32 / 24.0;
     let (x, y) = (
-        r.x + (r.w - BAR.button_icon as f32) / 2.0,
-        r.middle() - BAR.button_icon as f32 / 2.0,
+        r.x + (r.w - BAR.icon as f32) / 2.0,
+        r.middle() - BAR.icon as f32 / 2.0,
     );
     let mut path = PathBuilder::new();
     for line in lines {

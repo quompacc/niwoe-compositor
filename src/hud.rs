@@ -66,8 +66,8 @@ pub struct Hud {
 
 /// The size of a bar with so many buttons.
 fn bar_size(count: usize) -> (f64, f64) {
-    let w = 2.0 * paint::BAR_END + count as f32 * BAR.button as f32;
-    (w.into(), BAR.head.into())
+    let w = 2 * BAR.end + count as i32 * BAR.button;
+    (w.into(), BAR.height.into())
 }
 
 /// Which of the buttons is at `x`, `y` from the corner of its bar.
@@ -77,8 +77,8 @@ fn button_at(count: usize, x: f64, y: f64) -> Option<usize> {
 
 fn button_box(n: usize) -> Cell {
     let size = BAR.button as f32;
-    let x = paint::BAR_END + n as f32 * size;
-    Cell::new(x, (BAR.head as f32 - size) / 2.0, size, size)
+    let x = BAR.end as f32 + n as f32 * size;
+    Cell::new(x, (BAR.height as f32 - size) / 2.0, size, size)
 }
 
 /// In the corner of the window, where the file manager has its buttons.
@@ -219,8 +219,8 @@ fn sign(out: &mut tiny_skia::PixmapMut, p: Palette, button: Button, r: &Cell, fi
             return;
         }
     };
-    let x = r.x + (r.w - BAR.button_icon as f32) / 2.0;
-    draw::symbol(out, symbol, p.text, BAR.button_icon, x, r.middle());
+    let x = r.x + (r.w - BAR.icon as f32) / 2.0;
+    draw::symbol(out, symbol, p.text, BAR.icon, x, r.middle());
 }
 
 fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Picture {
@@ -232,8 +232,8 @@ fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Pictu
             if let Some(fill) = kit::state_fill(p, false, hot == Some(n), false) {
                 kit::round_fill(out, r, BAR.radius as f32, fill);
             }
-            let x = r.x + (r.w - BAR.button_icon as f32) / 2.0;
-            draw::symbol(out, Symbol::Window, p.text, BAR.button_icon, x, r.middle());
+            let x = r.x + (r.w - BAR.icon as f32) / 2.0;
+            draw::symbol(out, Symbol::Window, p.text, BAR.icon, x, r.middle());
         }
     })
 }
