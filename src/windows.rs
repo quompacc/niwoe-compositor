@@ -188,11 +188,16 @@ impl State {
         self.focus_keyboard();
     }
 
-    /// The keys go to the active window, unless the shell wants them.
+    /// The keys go to the active window, unless the shell wants them. While
+    /// the session is locked only the lock screen gets them.
     pub fn focus_keyboard(&mut self) {
         let window = self.desk.focus().and_then(|id| self.windows.get(&id));
         let surface = window.map(|k| k.toplevel().wl_surface().clone());
-        let surface = self.layer_focus().or(surface);
+        let surface = if self.lock.is_closed() {
+            self.lock.wl_surface().cloned()
+        } else {
+            self.layer_focus().or(surface)
+        };
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };

@@ -71,7 +71,9 @@ impl CompositorHandler for State {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        if let Some(id) = self.id_of(&root) {
+        if self.lock_committed(&root) {
+            // It has no place to be found
+        } else if let Some(id) = self.id_of(&root) {
             self.committed(id);
         } else {
             self.layer_committed(&root);
@@ -109,7 +111,11 @@ impl XdgShellHandler for State {
     }
 
     // Menus close on a press elsewhere, see `input.rs`
-    fn grab(&mut self, _: PopupSurface, _: WlSeat, _: Serial) {}
+    fn grab(&mut self, popup: PopupSurface, _: WlSeat, _: Serial) {
+        if self.lock.is_closed() {
+            popup.send_popup_done();
+        }
+    }
 
     fn move_request(&mut self, surface: ToplevelSurface, _: WlSeat, serial: Serial) {
         if let Some(id) = self.id_of(surface.wl_surface()) {

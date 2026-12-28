@@ -21,6 +21,7 @@ Im Probefenster ist `Alt` die Befehlstaste, weil `Super` dem Desktop außen geh�
 | Symbol in der Leiste | | Programm starten, nach vorn holen, minimieren |
 | | `T` | Fenster nebeneinander anordnen oder frei |
 | | `1`–`9`, mit Umschalt | Arbeitsfläche wechseln, Fenster dorthin schicken |
+| Schloss im Startmenü | `L` | sperren |
 | | `Tab`, `Enter`, Umschalt+`F`, Umschalt+`E` | nächstes Fenster, Terminal, Vollbild, beenden |
 
 Regeln, die immer gelten: Ein Fenster öffnet dort, wo man ist. Kein Fenster wandert wegen eines anderen. Was mit den
@@ -37,14 +38,22 @@ unsere nicht dazu.
 - `glass.rs`, `shaders/`: Glas. Zeigt unscharf, was wirklich dahinter liegt, auch andere Fenster. Welche Fläche Glas
   ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
 - `layers.rs`: Leiste, Startmenü, Hintergrundbild und Meldungen der Shell.
+- `lock.rs`: die Sperre. Ab der Anfrage bekommt nur noch der Sperrbildschirm (`niwoe-lock`) Tasten und Klicks. Stürzt er
+  ab, bleibt gesperrt, und ein neuer darf übernehmen. Alles, was einmal Bilder herausgibt (Bildschirmfoto, Freigabe),
+  muss `lock.hides()` beachten; in der eigenen Sitzung kommt „gesperrt“ erst, wenn jeder Bildschirm das Bild zeigt.
 - `ipc.rs`: spricht mit der Shell so wie niri; Unbekanntes wird abgelehnt.
 - `nested.rs`: im Fenster. `probe.rs`: ohne Bildschirm nach Skript, mit echten Programmen und Bildern.
+
+## Neben niri
+
+Entschieden am 28.12.2026: eine Shell, zwei Sitzungen. „NIWOE“ läuft mit diesem Kompositor und wird gepflegt; „NIWOE mit
+niri“ bleibt als Paket für alle, die Kacheln wollen, gekennzeichnet als nicht mehr aktiv weiterentwickelt. Kein eigener
+Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als echte Sitzung läuft, bleibt niri Standard.
 
 ## Bis er niri ablöst
 
 1. Eigene Sitzung: Bildschirme, Grafikkarte, Maus und Tastatur direkt; mehrere Bildschirme.
-2. Was der Shell noch fehlt: Sperre, Bildschirmfoto und -freigabe. Einstellungen, die sie für niri schreibt (Maus,
+2. Was der Shell noch fehlt: Bildschirmfoto und -freigabe, Bildschirm nach einer Weile ausschalten. Einstellungen, die sie für niri schreibt (Maus,
    Tastatur, Bildschirme), wirken hier noch nicht.
-   Minimieren und Maximieren in den Fenstern der NIWOE-Programme.
 3. X11-Programme, Eingabemethoden, Spiele (Mauszeiger festhalten).
 4. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.

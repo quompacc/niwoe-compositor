@@ -27,6 +27,7 @@ use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::ext_data_control;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
 use smithay::wayland::selection::wlr_data_control;
+use smithay::wayland::session_lock::SessionLockManagerState;
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::XdgShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
@@ -39,6 +40,7 @@ use crate::desk::{Desk, Id, Moving, Rect, Resizing};
 use crate::glass::Glass;
 use crate::hud::Hud;
 use crate::ipc::Ipc;
+use crate::lock::Lock;
 use crate::look::Look;
 use crate::windows::Known;
 
@@ -87,6 +89,7 @@ pub struct State {
     pub popups: PopupManager,
     /// The surface of the shell that has the keyboard after a click on it.
     pub on_layer: Option<LayerSurface>,
+    pub lock: Lock,
     pub ipc: Ipc,
     pub cursor: CursorImageStatus,
     /// Something to be seen changed since the last picture.
@@ -107,6 +110,7 @@ pub struct Protocols {
     pub primary: PrimarySelectionState,
     pub activation: XdgActivationState,
     pub layers: WlrLayerShellState,
+    pub lock: SessionLockManagerState,
     /// Tells the shell when nobody has touched anything for a while.
     pub idle: IdleNotifierState<State>,
     /// For the clipboard history of the shell.
@@ -158,6 +162,7 @@ impl State {
         let primary = PrimarySelectionState::new::<Self>(&dh);
         let protocols = Protocols {
             layers: WlrLayerShellState::new::<Self>(&dh),
+            lock: SessionLockManagerState::new::<Self, _>(&dh, |_| true),
             clipboard: ext_data_control::DataControlState::new::<Self, _>(
                 &dh,
                 Some(&primary),
@@ -208,6 +213,7 @@ impl State {
             space,
             popups: PopupManager::default(),
             on_layer: None,
+            lock: Lock::default(),
             ipc,
             cursor: CursorImageStatus::default_named(),
             dirty: true,
@@ -233,6 +239,7 @@ impl State {
             };
             let room = Rect::new(room.loc.x, room.loc.y, room.size.w, room.size.h);
             self.desk.set_screen(screen, room);
+            self.resize_lock();
             self.arrange();
         }
     }

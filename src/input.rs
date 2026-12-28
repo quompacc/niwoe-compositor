@@ -34,6 +34,7 @@ enum Command {
     GoTo(usize),
     Send(usize),
     Terminal,
+    Lock,
     Quit,
 }
 
@@ -54,6 +55,7 @@ fn command(key: Keysym, shift: bool) -> Option<Command> {
         k::KEY_Tab => Command::Next,
         k::KEY_t => Command::Arrange,
         k::KEY_Return => Command::Terminal,
+        k::KEY_l => Command::Lock,
         k::KEY_e if shift => Command::Quit,
         n @ k::KEY_1..=k::KEY_9 if shift => Command::Send((n - k::KEY_1) as usize),
         n @ k::KEY_1..=k::KEY_9 => Command::GoTo((n - k::KEY_1) as usize),
@@ -97,7 +99,8 @@ impl State {
         };
         let serial = SERIAL_COUNTER.next_serial();
         let found = keyboard.input(self, code, pressed, serial, time, |state, keys, sym| {
-            if pressed != KeyState::Pressed || !state.is_command(keys) {
+            let ours = !state.lock.is_closed() && state.is_command(keys);
+            if pressed != KeyState::Pressed || !ours {
                 return FilterResult::Forward;
             }
             // The key itself: with Shift the 1 would be an exclamation mark
@@ -120,6 +123,7 @@ impl State {
             (Command::Next, _) => desk.next(),
             (Command::Arrange, _) => desk.toggle_arranged(),
             (Command::Terminal, _) => self.spawn("kitty"),
+            (Command::Lock, _) => self.spawn("niwoe-lock"),
             (Command::Quit, _) => self.signal.stop(),
             (Command::Close, Some(id)) => self.close(id),
             (Command::Fill, Some(id)) => desk.toggle_fill(id),
@@ -160,6 +164,7 @@ impl State {
         // Buttons and edges belong to the compositor, not to the program
         let target = self.target(at);
         let focus = match target {
+            _ if self.lock.is_closed() => self.lock_at(at),
             _ if self.held.is_some() => None,
             Some(Target::Window(_)) => self.surface_at(at),
             Some(_) => self.popup_at(at),
@@ -180,7 +185,8 @@ impl State {
     }
 
     fn target(&mut self, at: Point<f64, Logical>) -> Option<Target> {
-        if self.held.is_some() || self.front_layer_at(at).is_some() {
+        let closed = self.lock.is_closed() || self.held.is_some();
+        if closed || self.front_layer_at(at).is_some() {
             self.hud.leave();
             return None;
         }
@@ -215,7 +221,9 @@ impl State {
         };
         let serial = SERIAL_COUNTER.next_serial();
         let at = pointer.current_location();
-        if state == ButtonState::Released && self.held.is_some() {
+        if self.lock.is_closed() {
+            // Only the lock screen can be under the pointer
+        } else if state == ButtonState::Released && self.held.is_some() {
             self.let_go(at);
         } else if state == ButtonState::Released && self.hud.pressed.is_some() {
             self.button_released(at);
@@ -301,6 +309,9 @@ impl State {
             return;
         };
         let at = pointer.current_location();
+        if self.lock.is_closed() {
+            return;
+        }
         if let Some(held) = self.desk.begin_move(id, at.x, at.y) {
             pointer.unset_grab(self, serial, InputTime::now());
             self.held = Some(Held::Window(held));
@@ -314,7 +325,7 @@ impl State {
             return;
         };
         let full = |mode| matches!(mode, Mode::Filled | Mode::Fullscreen);
-        if self.desk.get(id).is_none_or(|w| full(w.mode)) {
+        if self.lock.is_closed() || self.desk.get(id).is_none_or(|w| full(w.mode)) {
             return;
         }
         let at = pointer.current_location();

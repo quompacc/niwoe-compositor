@@ -10,6 +10,7 @@ mod hud;
 mod input;
 mod ipc;
 mod layers;
+mod lock;
 mod look;
 mod nested;
 mod paint;

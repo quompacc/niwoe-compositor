@@ -57,6 +57,10 @@ impl State {
         let scale = self.output.current_scale().fractional_scale();
         let mut out = Vec::new();
         self.pointer_piece(scale, &mut out);
+        if self.lock.hides() {
+            self.lock_pieces(scale, &mut out);
+            return out;
+        }
         let full = |w: &Win| w.mode == Mode::Fullscreen;
         let full = self.desk.shown().next_back().is_some_and(full);
         self.layer_pieces(Layer::Overlay, scale, &mut out);
@@ -166,6 +170,25 @@ impl State {
 
     /// The picture is out: programs may draw the next one.
     pub fn shown(&mut self) {
+        self.lock_shown();
+        // Behind the lock screen nobody has to draw
+        if !self.lock.hides() {
+            self.programs_shown();
+        }
+        if let CursorImageStatus::Surface(surface) = &self.cursor {
+            let output = &self.output;
+            smithay::desktop::utils::send_frames_surface_tree(
+                surface,
+                output,
+                self.started.elapsed(),
+                Some(Duration::ZERO),
+                |_, _| Some(output.clone()),
+            );
+        }
+        self.dirty = false;
+    }
+
+    fn programs_shown(&self) {
         let output = &self.output;
         for window in self.space.elements() {
             let time = self.started.elapsed();
@@ -179,22 +202,13 @@ impl State {
                 Some(output.clone())
             });
         }
-        if let CursorImageStatus::Surface(surface) = &self.cursor {
-            smithay::desktop::utils::send_frames_surface_tree(
-                surface,
-                output,
-                self.started.elapsed(),
-                Some(Duration::ZERO),
-                |_, _| Some(output.clone()),
-            );
-        }
-        self.dirty = false;
     }
 
     /// After every round of events.
     pub fn tidy(&mut self) {
         self.space.refresh();
         self.popups.cleanup();
+        self.check_lock();
         self.tell();
         let _ = self.display.flush_clients();
     }
