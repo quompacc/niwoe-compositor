@@ -21,6 +21,8 @@ pub struct Known {
     /// It lets the compositor decorate it. All others draw buttons of
     /// their own.
     pub bare: bool,
+    /// One of our programs, whose heads have the buttons.
+    pub ours: bool,
     /// It is translucent all over.
     pub glass: bool,
 }
@@ -46,6 +48,7 @@ impl State {
             placed: false,
             pulled: Edges::default(),
             bare: false,
+            ours: false,
             glass: false,
         };
         self.windows.insert(self.last_id, known);
@@ -105,6 +108,7 @@ impl State {
             });
             if let Some(known) = self.windows.get_mut(&id) {
                 known.placed = true;
+                known.ours = app.as_ref().is_some_and(|a| a.starts_with("org.niwoe."));
                 known.glass = app.is_some_and(|app| is_silent_glass(&app));
             }
         } else if self.held.is_none() {

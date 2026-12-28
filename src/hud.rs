@@ -8,6 +8,7 @@
 
 use niwoe_scene::draw;
 use niwoe_scene::kit::{self, Rect as Cell};
+use niwoe_scene::window;
 use niwoe_tokens::Palette;
 use niwoe_ui::effect::Symbol;
 
@@ -18,12 +19,16 @@ use crate::paint::{self, BAR, Picture};
 pub enum Button {
     /// Holds the window for moving.
     Grip,
-    Minimize,
-    Fill,
-    Close,
+    /// One that the windows of our programs have as well.
+    Own(window::Button),
 }
 
-const BUTTONS: [Button; 4] = [Button::Grip, Button::Minimize, Button::Fill, Button::Close];
+const BUTTONS: [Button; 4] = [
+    Button::Grip,
+    Button::Own(window::Button::Minimize),
+    Button::Own(window::Button::Fill),
+    Button::Own(window::Button::Close),
+];
 /// This near to the upper edge the buttons appear …
 const REVEAL: f64 = 10.0;
 /// … and this far below them they go.
@@ -196,31 +201,15 @@ fn draw_bar(p: Palette, face: BarFace) -> Picture {
 }
 
 fn sign(out: &mut tiny_skia::PixmapMut, p: Palette, button: Button, r: &Cell, filled: bool) {
-    let symbol = match button {
-        Button::Minimize => Symbol::Minus,
-        Button::Close => Symbol::Close,
-        // Two windows on each other: back to its place among the others
-        Button::Fill if filled => Symbol::Copy,
-        Button::Fill => {
-            let all = [
-                (5.0, 5.0),
-                (19.0, 5.0),
-                (19.0, 19.0),
-                (5.0, 19.0),
-                (5.0, 5.0),
-            ];
-            return paint::strokes(out, r, p.text, &[&all]);
+    let Button::Own(button) = button else {
+        for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
+            let dot = Cell::new(r.x + r.w / 2.0 + dx - 1.0, r.middle() + dy - 1.0, 2.0, 2.0);
+            kit::round_fill(out, dot, 1.0, p.text_dim);
         }
-        Button::Grip => {
-            for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-                let dot = Cell::new(r.x + r.w / 2.0 + dx - 1.0, r.middle() + dy - 1.0, 2.0, 2.0);
-                kit::round_fill(out, dot, 1.0, p.text_dim);
-            }
-            return;
-        }
+        return;
     };
     let x = r.x + (r.w - BAR.icon as f32) / 2.0;
-    draw::symbol(out, symbol, p.text, BAR.icon, x, r.middle());
+    draw::symbol(out, button.symbol(filled), p.text, BAR.icon, x, r.middle());
 }
 
 fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Picture {

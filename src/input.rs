@@ -1,5 +1,6 @@
 //! Mouse and keyboard. Both can do everything.
 
+use niwoe_scene::window::Button as Own;
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
     InputTime, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
@@ -184,7 +185,7 @@ impl State {
             return None;
         }
         let windows = &self.windows;
-        let bare = |id| windows.get(&id).is_some_and(|k| k.bare);
+        let bare = |id| windows.get(&id).is_some_and(|k| k.bare && !k.ours);
         self.hud.follow(&self.desk, at.x, at.y, bare)
     }
 
@@ -283,9 +284,9 @@ impl State {
         };
         if target == Some(Target::Button(id, button)) {
             match button {
-                Button::Minimize => self.desk.minimize(id),
-                Button::Fill => self.desk.toggle_fill(id),
-                Button::Close => self.close(id),
+                Button::Own(Own::Minimize) => self.desk.minimize(id),
+                Button::Own(Own::Fill) => self.desk.toggle_fill(id),
+                Button::Own(Own::Close) => self.close(id),
                 Button::Grip => {}
             }
         }

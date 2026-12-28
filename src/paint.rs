@@ -1,9 +1,8 @@
 //! Pictures the compositor draws itself, with the drawing functions of all
 //! NIWOE programs and at the exact pixels of the screen.
 
-use niwoe_scene::draw;
 use niwoe_scene::kit::{self, Rect};
-use niwoe_tokens::{Color, Palette, WindowBar};
+use niwoe_tokens::{Palette, WindowBar};
 use niwoe_ui::scale::{self, Scale};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{
@@ -12,7 +11,7 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::{Element, Id, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
-use tiny_skia::{PathBuilder, Pixmap, PixmapMut};
+use tiny_skia::{Pixmap, PixmapMut};
 
 use crate::glass::{Glass, Shared, Under};
 use crate::scene::Piece;
@@ -84,27 +83,4 @@ impl Picture {
 pub fn ground(out: &mut PixmapMut, p: Palette, w: f64, h: f64) {
     let all = Rect::new(0.0, 0.0, w as f32, h as f32);
     kit::round_fill(out, all, 0.0, WindowBar::ground(p, true));
-}
-
-/// A drawing on a field of 24, strokes as thick as those of the symbols.
-pub fn strokes(out: &mut PixmapMut, r: &Rect, ink: Color, lines: &[&[(f32, f32)]]) {
-    let part = BAR.icon as f32 / 24.0;
-    let (x, y) = (
-        r.x + (r.w - BAR.icon as f32) / 2.0,
-        r.middle() - BAR.icon as f32 / 2.0,
-    );
-    let mut path = PathBuilder::new();
-    for line in lines {
-        for (n, (px, py)) in line.iter().enumerate() {
-            let (px, py) = (x + px * part, y + py * part);
-            if n == 0 {
-                path.move_to(px, py);
-            } else {
-                path.line_to(px, py);
-            }
-        }
-    }
-    if let Some(path) = path.finish() {
-        draw::stroke(out, &path, ink, 1.5 * part);
-    }
 }
