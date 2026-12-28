@@ -7,7 +7,7 @@ Sitzung ist in einer virtuellen Maschine mit zwei 4K-Bildschirmen geprüft, auf 
 
 ## Als eigene Sitzung
 
-Im Desktop abmelden, `Strg+Alt+F2`, anmelden, dann
+Im Desktop abmelden (Startmenü, unten; nur wegschalten genügt nicht), `Strg+Alt+F2`, anmelden, dann
 
     exec ~/Projekte/niwoe-compositor/sitzung.sh
 
