@@ -8,6 +8,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData};
 
 use crate::desk::{Edges, Id, Mode};
+use crate::glass::is_silent_glass;
 use crate::state::{Held, State};
 
 pub struct Known {
@@ -20,6 +21,8 @@ pub struct Known {
     /// It lets the compositor decorate it. All others draw buttons of
     /// their own.
     pub bare: bool,
+    /// It is translucent all over.
+    pub glass: bool,
 }
 
 impl Known {
@@ -43,6 +46,7 @@ impl State {
             placed: false,
             pulled: Edges::default(),
             bare: false,
+            glass: false,
         };
         self.windows.insert(self.last_id, known);
     }
@@ -95,8 +99,13 @@ impl State {
         if !known.placed {
             let parent = top.parent().and_then(|p| self.id_of(&p));
             self.desk.open(id, taken, parent);
+            let app = with_states(top.wl_surface(), |states| {
+                let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
+                data.lock().ok()?.app_id.clone()
+            });
             if let Some(known) = self.windows.get_mut(&id) {
                 known.placed = true;
+                known.glass = app.is_some_and(|app| is_silent_glass(&app));
             }
         } else if self.held.is_none() {
             // Only an answer to the size it has now counts, not a late

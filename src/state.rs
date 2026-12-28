@@ -16,10 +16,12 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
+use smithay::wayland::background_effect::BackgroundEffectState;
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::ext_data_control;
@@ -34,6 +36,7 @@ use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::desk::{Desk, Id, Moving, Rect, Resizing};
+use crate::glass::Glass;
 use crate::hud::Hud;
 use crate::ipc::Ipc;
 use crate::look::Look;
@@ -74,6 +77,7 @@ pub struct State {
     pub look: Look,
     pub desk: Desk,
     pub hud: Hud,
+    pub glass: Glass,
     pub held: Option<Held>,
     pub windows: HashMap<Id, Known>,
     pub last_id: Id,
@@ -103,6 +107,8 @@ pub struct Protocols {
     pub primary: PrimarySelectionState,
     pub activation: XdgActivationState,
     pub layers: WlrLayerShellState,
+    /// Tells the shell when nobody has touched anything for a while.
+    pub idle: IdleNotifierState<State>,
     /// For the clipboard history of the shell.
     pub clipboard: ext_data_control::DataControlState,
     pub old_clipboard: wlr_data_control::DataControlState,
@@ -112,6 +118,7 @@ pub struct Protocols {
     _viewporter: ViewporterState,
     _scale: FractionalScaleManagerState,
     _cursor: CursorShapeManagerState,
+    _glass: BackgroundEffectState,
 }
 
 impl State {
@@ -161,6 +168,7 @@ impl State {
                 Some(&primary),
                 |_| true,
             ),
+            idle: IdleNotifierState::new(&dh, event_loop.handle()),
             compositor: CompositorState::new::<Self>(&dh),
             xdg_shell: XdgShellState::new::<Self>(&dh),
             shm: ShmState::new::<Self>(&dh, vec![]),
@@ -174,8 +182,10 @@ impl State {
             _viewporter: ViewporterState::new::<Self>(&dh),
             _scale: FractionalScaleManagerState::new::<Self>(&dh),
             _cursor: CursorShapeManagerState::new::<Self>(&dh),
+            _glass: BackgroundEffectState::new::<Self>(&dh),
         };
 
+        let glass = Glass::new(screen.renderer());
         let mut space = Space::default();
         space.map_output(&output, (0, 0));
         let socket = listen(display, event_loop)?;
@@ -191,6 +201,7 @@ impl State {
             desk: Desk::new(1.0, 1.0),
             look,
             hud: Hud::default(),
+            glass,
             held: None,
             windows: HashMap::new(),
             last_id: 0,

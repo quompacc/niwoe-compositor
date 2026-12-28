@@ -4,6 +4,7 @@
 //! `niwoe-compositor --probe SCRIPT` runs without a screen, see `probe.rs`.
 
 mod desk;
+mod glass;
 mod handlers;
 mod hud;
 mod input;

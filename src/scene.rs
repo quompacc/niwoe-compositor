@@ -7,18 +7,17 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
-use smithay::backend::renderer::element::{
-    AsRenderElements, Id as ElementId, Kind, render_elements,
-};
+use smithay::backend::renderer::element::{Id as ElementId, Kind, render_elements};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
-use smithay::utils::{IsAlive, Rectangle, Scale};
+use smithay::utils::{IsAlive, Rectangle};
 use smithay::wayland::compositor::with_states;
 
 use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::desk::{Mode, Rect, Win, drop_at};
+use crate::glass::Pane;
 use crate::hud::{bar_rect, chips_rect};
 use crate::state::{Held, State};
 
@@ -27,6 +26,7 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Image=MemoryRenderBufferRenderElement<GlesRenderer>,
     Flat=SolidColorRenderElement,
+    Glass=Pane,
 }
 
 fn flat(rect: &Rect, scale: f64, color: [f32; 4]) -> Piece {
@@ -108,11 +108,10 @@ impl State {
                 let color = self.look.line(focus == Some(win.id));
                 out.extend(border(&real, scale, color));
             }
-            let window: Vec<Piece> =
-                known
-                    .window
-                    .render_elements(renderer, corner, Scale::from(scale), 1.0);
-            out.extend(window);
+            let root = known.toplevel().wl_surface();
+            let whole = known.glass.then_some(geometry);
+            let glass = &self.glass;
+            glass.surface(renderer, root, geometry.loc, corner, scale, whole, &mut out);
             if let Some(place) = place.take() {
                 out.push(flat(&place, scale, self.look.place()));
             }

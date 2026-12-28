@@ -1,11 +1,10 @@
 //! The surfaces of the shell: its bar, menus, notifications, wallpaper.
 //! They lie before or behind the windows, and a bar keeps room for itself.
 
-use smithay::backend::renderer::element::AsRenderElements;
 use smithay::desktop::{LayerSurface, WindowSurfaceType as Kind, layer_map_for_output};
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, Scale};
+use smithay::utils::{Logical, Point, Rectangle};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::wlr_layer::{
     KeyboardInteractivity, Layer, LayerSurface as Surface, LayerSurfaceData, WlrLayerShellHandler,
@@ -171,8 +170,9 @@ impl State {
                 continue;
             };
             let at = place.loc.to_physical_precise_round(scale);
-            let pieces: Vec<Piece> = one.render_elements(renderer, at, Scale::from(scale), 1.0);
-            out.extend(pieces);
+            let (root, none) = (one.wl_surface(), Point::default());
+            self.glass
+                .surface(renderer, root, none, at, scale, None, out);
         }
     }
 }

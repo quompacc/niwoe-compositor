@@ -11,7 +11,7 @@ use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Physical, Point, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size, Transform};
 use tiny_skia::{PathBuilder, Pixmap, PixmapMut};
 
 /// The bar of buttons that lies over the content is the same everywhere.
@@ -19,6 +19,7 @@ pub const BAR: Preview = Preview::DEFAULT;
 
 pub struct Picture {
     buffer: MemoryRenderBuffer,
+    pixels: (i32, i32),
     /// Logical.
     size: (i32, i32),
 }
@@ -34,6 +35,7 @@ impl Picture {
         let (format, turn) = (Fourcc::Abgr8888, Transform::Normal);
         Self {
             buffer: MemoryRenderBuffer::from_slice(pixmap.data(), format, pixels, 1, turn, None),
+            pixels,
             size: (w as i32, h as i32),
         }
     }
@@ -47,12 +49,15 @@ impl Picture {
     ) -> Option<MemoryRenderBufferRenderElement<GlesRenderer>> {
         let at = Point::<f64, Physical>::from(((x * scale).round(), (y * scale).round()));
         let (size, kind) = (Some(self.size.into()), Kind::Unspecified);
+        // The whole picture; without this a part as large as `size` is shown
+        let pixels = Size::<i32, Logical>::from(self.pixels);
+        let all = Some(Rectangle::from_size(pixels.to_f64()));
         MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             at,
             &self.buffer,
             None,
-            None,
+            all,
             size,
             kind,
         )

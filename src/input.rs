@@ -70,6 +70,7 @@ impl State {
     }
 
     pub fn input<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        self.protocols.idle.notify_activity(&self.seat);
         match event {
             InputEvent::Keyboard { event } => {
                 self.key(event.key_code(), event.state(), event.time());

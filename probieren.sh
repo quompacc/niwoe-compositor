@@ -17,11 +17,20 @@ chmod 700 "$lauf"
 if [ ! -e "$heim/.config/niwoe/config.toml" ]; then
     {
         echo '[general]'
-        grep -E '^(layout|theme) = ' "${XDG_CONFIG_HOME:-$HOME/.config}/niwoe/config.toml"
+        sed -n '/^\[general\]/,/^\[[^g]/{/^layout = /p;/^theme = /p}' \
+            "${XDG_CONFIG_HOME:-$HOME/.config}/niwoe/config.toml"
         printf '\n[input]\n'
         grep -E '^keyboard_layout = ' "${XDG_CONFIG_HOME:-$HOME/.config}/niwoe/config.toml"
     } >"$heim/.config/niwoe/config.toml"
 fi
+
+# Wie bei der ersten echten Anmeldung (niwoe-session): die Vorlagen für niri und kitty. Aus der von
+# niri liest die Leiste die Kurzbefehle, die von kitty macht das Terminal zu Glas.
+vorlage() {
+    [ -e "$heim/.config/$2" ] || { mkdir -p "$heim/.config/${2%/*}" && cp "$1" "$heim/.config/$2"; }
+}
+vorlage /etc/niwoe/niri/config.kdl niri/config.kdl
+vorlage /etc/niwoe/kitty/kitty.conf kitty/kitty.conf
 
 # Firefox zeigt nur die Fensterknöpfe, die GTK vorgibt, und das ist sonst allein das Schließen.
 schemas=/usr/share/glib-2.0/schemas
@@ -34,10 +43,17 @@ cp "$schemas/org.gnome.desktop.enums.xml" "$eigen/schemas/" &&
 neu="$PWD/../niwoe-shell-leiste/target/fest/release"
 [ -x "$neu/niwoe-shell" ] && PATH="$neu:$PATH"
 
-exec env -u NIRI_SOCKET -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u GTK_USE_PORTAL \
+# Alle Programme schreiben in eine Datei, wie in der echten Sitzung. Hier erscheint nur, was den
+# Kompositor selbst betrifft.
+protokoll="$eigen/protokoll.log"
+echo "Protokoll: $protokoll"
+env -u NIRI_SOCKET -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u GTK_USE_PORTAL \
     -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
     HOME="$heim" XDG_RUNTIME_DIR="$lauf" XDG_CONFIG_DIRS="$eigen/leer" \
     WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:?}" \
     DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nicht-erreichbar \
     GSETTINGS_SCHEMA_DIR="$eigen/schemas" \
-    dbus-run-session target/fest/release/niwoe-compositor niwoe-shell "$@"
+    dbus-run-session target/fest/release/niwoe-compositor niwoe-shell "$@" >"$protokoll" 2>&1
+ende=$?
+grep -E '(WARN|ERROR).*niwoe_compositor' "$protokoll"
+exit $ende

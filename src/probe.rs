@@ -92,6 +92,11 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
             state.key((code + 8).into(), KeyState::Pressed, now);
             state.key((code + 8).into(), KeyState::Released, now);
         }
+        "scale" => {
+            let scale = Some(Scale::Fractional(rest.parse()?));
+            state.output.change_current_state(None, None, scale, None);
+            state.screen_changed();
+        }
         "shot" => draw(state, Some(rest))?,
         "list" => {
             for win in state.desk.shown() {

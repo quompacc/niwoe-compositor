@@ -1,11 +1,13 @@
 //! Runs in a window on another desktop, to try things without leaving it.
 
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture, ffi};
+use smithay::backend::renderer::{Bind, Frame, Offscreen, Renderer, Texture};
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::EventLoop;
-use smithay::utils::{Rectangle, Transform};
+use smithay::utils::{Buffer, Rectangle, Size, Transform};
 
 use crate::state::{Screen, State};
 
@@ -35,7 +37,10 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let turned = Some(Transform::Flipped180);
     output.change_current_state(Some(first), turned, Some(scale), Some((0, 0).into()));
     output.set_preferred(first);
-    let mut damage = OutputDamageTracker::from_output(&output);
+    let mut canvas = Canvas {
+        damage: OutputDamageTracker::from_output(&output),
+        texture: None,
+    };
     let mut state = State::new(&event_loop, Screen::Nested(Box::new(backend)), output)?;
     tracing::info!("programs connect to {}", state.socket);
 
@@ -50,8 +55,10 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             WinitEvent::Input(event) => state.input(event),
             WinitEvent::Redraw => {
-                if let Err(error) = draw(state, &mut damage) {
+                if let Err(error) = canvas.draw(state) {
                     tracing::error!("no picture: {error}");
+                    // Again with the next change, not at once and for ever
+                    state.dirty = false;
                 }
             }
             WinitEvent::CloseRequested => state.signal.stop(),
@@ -71,21 +78,47 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn draw(
-    state: &mut State,
-    damage: &mut OutputDamageTracker,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let pieces = state.pieces();
-    let ground = state.look.ground();
-    let Screen::Nested(backend) = &mut state.screen else {
-        return Ok(());
-    };
-    let size = backend.window_size();
-    {
-        let (renderer, mut target) = backend.bind()?;
+/// The picture is made aside and drawn into the window in one go: the glass
+/// uses other surfaces in between, and the window would lose its place.
+struct Canvas {
+    damage: OutputDamageTracker,
+    texture: Option<GlesTexture>,
+}
+
+impl Canvas {
+    fn draw(&mut self, state: &mut State) -> Result<(), Box<dyn std::error::Error>> {
+        let pieces = state.pieces();
+        let ground = state.look.ground();
+        let Screen::Nested(backend) = &mut state.screen else {
+            return Ok(());
+        };
+        let size = backend.window_size();
+        let all = Rectangle::from_size(size);
+        let renderer = backend.renderer();
+        let pixels = Size::<i32, Buffer>::from((size.w, size.h));
+        let texture = match self.texture.take().filter(|t| t.size() == pixels) {
+            Some(texture) => texture,
+            None => renderer.create_buffer(Fourcc::Abgr8888, pixels)?,
+        };
+        let made = self.texture.insert(texture);
+        let mut target = renderer.bind(made)?;
+        let damage = &mut self.damage;
         damage.render_output(renderer, &mut target, 0, &pieces, ground)?;
+        drop(target);
+        {
+            let (renderer, mut window) = backend.bind()?;
+            let mut frame = renderer.render(&mut window, size, Transform::Normal)?;
+            // Without a window some drivers (NVIDIA) switch drawing to it off,
+            // and do not switch it on again with the next one
+            // SAFETY: the array lives as long as the call
+            frame.with_context(|gl| unsafe { gl.DrawBuffers(1, [ffi::BACK].as_ptr()) })?;
+            let (whole, turn) = (Rectangle::from_size(pixels.to_f64()), Transform::Normal);
+            frame.render_texture_from_to(made, whole, all, &[all], &[all], turn, 1.0, None, &[])?;
+            // Swapping the buffers waits for it
+            let _ = frame.finish()?;
+        }
+        backend.submit(Some(&[all]))?;
+        state.shown();
+        Ok(())
     }
-    backend.submit(Some(&[Rectangle::from_size(size)]))?;
-    state.shown();
-    Ok(())
 }
