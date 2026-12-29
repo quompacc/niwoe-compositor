@@ -189,11 +189,12 @@ impl State {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, "seat0");
         let look = Look::load();
-        let keys = XkbConfig {
-            layout: &look.keyboard.layout,
-            ..XkbConfig::default()
-        };
-        seat.add_keyboard(keys, look.keyboard.delay, look.keyboard.rate)?;
+        let (delay, rate) = (look.keyboard.delay, look.keyboard.rate);
+        if let Err(error) = seat.add_keyboard(look.keyboard.keys(), delay, rate) {
+            // Better another layout than no desktop
+            tracing::warn!("no keyboard as {:?}: {error}", look.keyboard);
+            seat.add_keyboard(XkbConfig::default(), delay, rate)?;
+        }
         seat.add_pointer();
 
         let primary = PrimarySelectionState::new::<Self>(&dh);
@@ -298,14 +299,10 @@ impl State {
             return;
         };
         let chosen = self.look.keyboard.clone();
-        let keys = XkbConfig {
-            layout: &chosen.layout,
-            ..XkbConfig::default()
-        };
         // Num Lock stays as it is
         let locks = keyboard.modifier_state();
-        if let Err(error) = keyboard.set_xkb_config(self, keys) {
-            tracing::warn!("no keyboard layout {}: {error}", chosen.layout);
+        if let Err(error) = keyboard.set_xkb_config(self, chosen.keys()) {
+            tracing::warn!("no keyboard as {chosen:?}: {error}");
         }
         keyboard.set_modifier_state(locks);
         self.show_lights(keyboard.led_state());

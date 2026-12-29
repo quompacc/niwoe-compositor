@@ -7,6 +7,7 @@ use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
 use niwoe_tokens::{Color, Palette, Spacing, Taskbar, corners};
+use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 
@@ -24,10 +25,22 @@ const REPEAT_RATE: u32 = 25;
 pub struct Keyboard {
     /// A name of xkb, empty for the system's.
     pub layout: String,
+    /// One of the layout's variants, or empty.
+    pub variant: String,
     /// Milliseconds before a held key repeats.
     pub delay: i32,
     /// Repeats a second.
     pub rate: i32,
+}
+
+impl Keyboard {
+    pub fn keys(&self) -> XkbConfig<'_> {
+        XkbConfig {
+            layout: &self.layout,
+            variant: &self.variant,
+            ..XkbConfig::default()
+        }
+    }
 }
 
 /// How mouse and touchpad are set. `None` leaves it to the device.
@@ -86,6 +99,8 @@ impl Look {
             Spacing::DEFAULT.sm
         };
         let input = config.input;
+        let layout = known_layout(input.keyboard_layout);
+        let variant = input.keyboard_variant.filter(|_| layout.is_some());
         Self {
             palette: style.palette,
             gap: gap.into(),
@@ -99,7 +114,8 @@ impl Look {
             keyboard: Keyboard {
                 delay: input.repeat_delay.unwrap_or(REPEAT_DELAY).min(5_000) as i32,
                 rate: input.repeat_rate.unwrap_or(REPEAT_RATE).min(200) as i32,
-                layout: known_layout(input.keyboard_layout).unwrap_or_default(),
+                layout: layout.unwrap_or_default(),
+                variant: variant.unwrap_or_default(),
             },
             outputs: config.outputs,
         }
@@ -149,10 +165,11 @@ pub fn follow(events: &LoopHandle<'static, State>) {
     }
 }
 
-/// The layout chosen in the settings.
+/// The layout chosen in the settings, or several with commas between.
 fn known_layout(name: Option<String>) -> Option<String> {
     let name = name.filter(|name| !name.is_empty())?;
     // Without a layout of that name there would be no keyboard at all
-    let known = std::path::Path::new("/usr/share/X11/xkb/symbols").join(&name);
-    known.is_file().then_some(name)
+    let symbols = std::path::Path::new("/usr/share/X11/xkb/symbols");
+    let known = name.split(',').all(|one| symbols.join(one).is_file());
+    known.then_some(name)
 }
