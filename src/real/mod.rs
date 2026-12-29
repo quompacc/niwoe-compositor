@@ -131,6 +131,11 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn Error>> {
         }
         let _ = state.display.flush_clients();
     })?;
+    // Hands off the screens: else they would be put back as they were before
+    // us, which takes NVIDIA three seconds, and the login wants them next
+    if let Some(real) = state.real() {
+        real.drm.pause();
+    }
     Ok(())
 }
 
