@@ -233,7 +233,9 @@ impl XdgDecorationHandler for State {
         top.with_pending_state(|state| state.decoration_mode = Some(Decoration::ServerSide));
     }
 
-    fn request_mode(&mut self, top: ToplevelSurface, _: Decoration) {
+    fn request_mode(&mut self, top: ToplevelSurface, asked: Decoration) {
+        // Who asks for the frame has buttons of its own; ours would cover them
+        self.set_bare(&top, asked != Decoration::ClientSide);
         top.with_pending_state(|state| state.decoration_mode = Some(Decoration::ServerSide));
         if top.is_initial_configure_sent() {
             top.send_configure();

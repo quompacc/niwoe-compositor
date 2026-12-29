@@ -203,10 +203,12 @@ impl State {
         };
         let serial = SERIAL_COUNTER.next_serial();
         let at = pointer.current_location();
+        let mut let_go = false;
         if self.lock.is_closed() {
             // Only the lock screen can be under the pointer
         } else if state == ButtonState::Released && self.held.is_some() {
             self.let_go(at);
+            let_go = true;
         } else if state == ButtonState::Released && self.hud.pressed.is_some() {
             self.button_released(at);
         } else if state == ButtonState::Pressed && !pointer.is_grabbed() {
@@ -227,6 +229,10 @@ impl State {
         };
         pointer.button(self, &event);
         pointer.frame(self);
+        // The program under it hears of the pointer again, even if it rests
+        if let_go {
+            self.pointer_to(at, time);
+        }
     }
 
     /// Whether the press was for the compositor.
