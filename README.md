@@ -2,8 +2,8 @@
 
 Der eigene Kompositor von NIWOE, in Rust auf [Smithay](https://github.com/Smithay/smithay). Er soll niri ablösen.
 
-**Stand: Probe.** Er läuft in einem Fenster auf einem anderen Desktop, und als eigene Sitzung ohne niri. Die
-Sitzung ist in einer virtuellen Maschine mit zwei 4K-Bildschirmen geprüft, auf echter Hardware noch nicht.
+**Stand:** Er läuft als eigene Sitzung, seit dem 29.12.2026 auch auf echter Hardware (NVIDIA, zwei 4K-Bildschirme), und
+in einem Fenster auf einem anderen Desktop.
 
 ## Als eigene Sitzung
 
@@ -11,8 +11,8 @@ Als Paket `niwoe-compositor` neben niri. Es wird mit den Paketen der Leiste geba
 
     NIWOE_COMPOSITOR=../niwoe-compositor packaging/build.sh     # in niwoe-shell-leiste
 
-Ist es installiert, steht unten im Anmeldebildschirm „NIWOE mit niri“; ein Klick oder `←`/`→` wechselt zu „NIWOE“.
-Jeder Benutzer hat seine eigene Wahl. Beenden mit `Super+Umschalt+E`. Protokoll:
+Ist es installiert, startet es als „NIWOE“; unten im Anmeldebildschirm wechselt ein Klick oder `←`/`→` zu „NIWOE mit
+niri“. Jeder Benutzer hat seine eigene Wahl. Die ISO aus `niwoe-os` bringt es mit. Beenden mit `Super+Umschalt+E`. Protokoll:
 `~/.local/state/niwoe/compositor.log`. Die Befehlstaste ist `Super`.
 
 X11-Programme laufen über `xwayland-satellite`, das erst mit dem ersten solchen Programm startet.
@@ -75,6 +75,8 @@ abgesteckt, rückt es ganz sichtbar auf den ersten und kehrt an seinen Platz zur
   Programme zeichnen so lange nicht.
 - `glass.rs`, `shaders/`: Glas. Zeigt unscharf, was wirklich dahinter liegt, auch andere Fenster. Welche Fläche Glas
   ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
+- `shadow.rs`: der Schatten um ein Fenster, mit den Werten der Shell. Liegt das Fenster in „Kompakt“ neben anderen, hat
+  es keinen.
 - `layers.rs`: Leiste, Startmenü, Hintergrundbild und Meldungen der Shell.
 - `lock.rs`: die Sperre. Ab der Anfrage bekommt nur noch der Sperrbildschirm (`niwoe-lock`) Tasten und Klicks. Stürzt er
   ab, bleibt gesperrt, und ein neuer darf übernehmen. „Gesperrt“ kommt erst, wenn jeder Bildschirm die Fenster nicht mehr zeigt.
@@ -103,11 +105,10 @@ dem Bus, welcher Bildschirm gemeint ist.
 
 Entschieden am 28.12.2026: eine Shell, zwei Sitzungen. „NIWOE“ läuft mit diesem Kompositor und wird gepflegt; „NIWOE mit
 niri“ bleibt als Paket für alle, die Kacheln wollen, gekennzeichnet als nicht mehr aktiv weiterentwickelt. Kein eigener
-Branch: Die Shell spricht mit beiden dieselbe Sprache. Bis dieser Kompositor als echte Sitzung läuft, bleibt niri Standard.
+Branch: Die Shell spricht mit beiden dieselbe Sprache. Wo dieser Kompositor installiert ist, ist er Standard.
 
 ## Bis er niri ablöst
 
-1. Eigene Sitzung auf echter Hardware (NVIDIA) prüfen, dann in den Installer. Bildschirm
-   spiegeln; mehrere Grafikkarten; variable Bildrate.
+1. Bildschirm spiegeln; mehrere Grafikkarten; variable Bildrate.
 2. Eingabemethoden.
-3. Übersicht, Gesten, Bewegungen, runde Ecken und Schatten.
+3. Übersicht, Gesten, Bewegungen, runde Ecken.

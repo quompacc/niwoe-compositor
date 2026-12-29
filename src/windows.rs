@@ -34,6 +34,7 @@ pub struct Known {
     pub told: Option<usize>,
     /// The lines round it, known again in the next picture.
     pub lines: [ElementId; 4],
+    pub shadow: ElementId,
 }
 
 impl Known {
@@ -73,6 +74,7 @@ impl State {
             listed: None,
             told: None,
             lines: std::array::from_fn(|_| ElementId::new()),
+            shadow: ElementId::new(),
         };
         self.windows.insert(self.last_id, known);
     }

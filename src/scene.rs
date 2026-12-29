@@ -11,7 +11,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::CursorImageStatus;
-use smithay::utils::{Point, Rectangle};
+use smithay::utils::{Physical, Point, Rectangle};
 
 use smithay::wayland::shell::wlr_layer::Layer;
 
@@ -19,6 +19,7 @@ use crate::desk::{Mode, Rect, drop_at};
 use crate::glass::{Pane, Under};
 use crate::hud::{bar_rect, chips_rect};
 use crate::monitors::View;
+use crate::shadow::Shadow;
 use crate::state::{Held, Screen, State};
 
 render_elements! {
@@ -27,15 +28,21 @@ render_elements! {
     Image=MemoryRenderBufferRenderElement<GlesRenderer>,
     Flat=SolidColorRenderElement,
     Glass=Pane,
+    Dark=Shadow,
 }
 
-/// A plain area. `id` makes it the same one in the next picture.
-fn flat(id: &ElementId, rect: &Rect, view: &View, color: [f32; 4]) -> Piece {
+/// Where that is on the screen, in its pixels.
+fn pixels(rect: &Rect, view: &View) -> Rectangle<i32, Physical> {
     let rect = view.local(rect);
     let px = |v: f64| (v * view.scale).round() as i32;
     let (x, y) = (px(rect.x), px(rect.y));
     let size = (px(rect.right()) - x, px(rect.bottom()) - y);
-    let place = Rectangle::new((x, y).into(), size.into());
+    Rectangle::new((x, y).into(), size.into())
+}
+
+/// A plain area. `id` makes it the same one in the next picture.
+fn flat(id: &ElementId, rect: &Rect, view: &View, color: [f32; 4]) -> Piece {
+    let place = pixels(rect, view);
     let mut look = DefaultHasher::new();
     color.map(f32::to_bits).hash(&mut look);
     let look = CommitCounter::from(look.finish() as usize);
@@ -114,7 +121,12 @@ impl State {
             let begin = known.window.geometry().loc;
             let corner = (at - begin).to_f64() + all.loc;
             let all = Rect::new(corner.x, corner.y, all.size.w, all.size.h);
-            if !view.sees(&all.grown(1.0)) && !view.sees(&self.desk.rect(win).grown(1.0)) {
+            let active = focus == Some(win.id);
+            let spread = !matches!(win.mode, Mode::Filled | Mode::Fullscreen);
+            let cast = self.look.shadow(self.desk.is_lifted(win), active);
+            let cast = cast.filter(|_| spread);
+            let far = cast.map_or(1.0, |cast| cast.level.outer_extent().into());
+            if !view.sees(&all.grown(far)) && !view.sees(&self.desk.rect(win).grown(far)) {
                 continue;
             }
             let geometry = known.window.geometry();
@@ -133,15 +145,22 @@ impl State {
                 let (glass, under) = (&self.glass, Some(&under));
                 bar.put(renderer, &place, view, glass, under, out);
             }
+            let size = geometry.size.to_f64();
+            let real = Rect::new(at.x.into(), at.y.into(), size.w, size.h);
             // In front: some programs draw a shadow over the edge
-            if !matches!(win.mode, Mode::Filled | Mode::Fullscreen) {
-                let size = geometry.size.to_f64();
-                let real = Rect::new(at.x.into(), at.y.into(), size.w, size.h);
-                let color = self.look.line(focus == Some(win.id));
+            if spread {
+                let color = self.look.line(active);
                 out.extend(border(&known.lines, &real, view, color));
             }
             let glass = &self.glass;
-            glass.surface(renderer, root, geometry.loc, corner, view, whole, out);
+            glass.menus(renderer, root, geometry.loc, corner, view, out);
+            // In front of the window, or its glass would blur it into the edges
+            if let Some(cast) = cast {
+                let place = pixels(&real, view);
+                let shadow = self.shadows.round(&known.shadow, place, view.scale, cast);
+                out.extend(shadow.map(Piece::from));
+            }
+            glass.surface(renderer, root, corner, view, whole, out);
             if let Some(place) = place.take() {
                 out.push(flat(&self.drop_mark, &place, view, self.look.place()));
             }

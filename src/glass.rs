@@ -69,42 +69,43 @@ impl Glass {
         Self(programs.ok())
     }
 
-    /// A surface with its menus, from the front to the back. `origin` is
-    /// where the window begins in the surface, `whole` a part that is glass
-    /// even if the program does not say so.
-    #[expect(clippy::too_many_arguments, reason = "one place for all surfaces")]
-    pub fn surface(
+    /// The menus of a surface, from the front to the back. `origin` is where
+    /// the window begins in the surface.
+    pub fn menus(
         &self,
         renderer: &mut GlesRenderer,
         root: &WlSurface,
         origin: Point<i32, Logical>,
         at: Point<i32, Physical>,
         view: &View,
+        out: &mut Vec<Piece>,
+    ) {
+        for (popup, offset) in PopupManager::popups_for_surface(root) {
+            let offset = (origin + offset - popup.geometry().loc).to_f64();
+            let offset = offset.to_physical(view.scale).to_i32_round();
+            self.surface(renderer, popup.wl_surface(), at + offset, view, None, out);
+        }
+    }
+
+    /// A surface without its menus. `whole` is a part that is glass even if
+    /// the program does not say so.
+    pub fn surface(
+        &self,
+        renderer: &mut GlesRenderer,
+        surface: &WlSurface,
+        at: Point<i32, Physical>,
+        view: &View,
         whole: Option<Rectangle<i32, Logical>>,
         out: &mut Vec<Piece>,
     ) {
-        let scale = view.scale;
-        let mut add = |surface: &WlSurface, at, whole| {
-            let pieces: Vec<Piece> = render_elements_from_surface_tree(
-                renderer,
-                surface,
-                at,
-                scale,
-                1.0,
-                Kind::Unspecified,
-            );
-            // A closed menu keeps its region, but shows nothing
-            if !pieces.is_empty() {
-                out.extend(pieces);
-                out.extend(self.behind(surface, at, view, whole).map(Piece::from));
-            }
-        };
-        for (popup, offset) in PopupManager::popups_for_surface(root) {
-            let offset = (origin + offset - popup.geometry().loc).to_f64();
-            let offset = offset.to_physical(scale).to_i32_round();
-            add(popup.wl_surface(), at + offset, None);
+        let kind = Kind::Unspecified;
+        let pieces: Vec<Piece> =
+            render_elements_from_surface_tree(renderer, surface, at, view.scale, 1.0, kind);
+        // A closed menu keeps its region, but shows nothing
+        if !pieces.is_empty() {
+            out.extend(pieces);
+            out.extend(self.behind(surface, at, view, whole).map(Piece::from));
         }
-        add(root, at, whole);
     }
 
     /// The glass of a surface once more, only at `part`: a bar laid on a

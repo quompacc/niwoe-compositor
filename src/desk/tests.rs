@@ -214,3 +214,17 @@ fn the_shell_minimises_by_way_of_a_workspace() {
     desk.raise(2);
     assert_eq!((desk.current(), desk.focus()), (0, Some(2)));
 }
+
+#[test]
+fn only_a_free_window_lies_above_the_others() {
+    let mut desk = desk(2);
+    desk.open(3, (300.0, 200.0), Some(2));
+    let lifted = |desk: &Desk| [1, 2, 3].map(|id| desk.is_lifted(desk.get(id).unwrap()));
+    assert_eq!(lifted(&desk), [true; 3]);
+    desk.toggle_fill(1);
+    assert_eq!(lifted(&desk), [false, true, true]);
+    desk.toggle_fill(1);
+    desk.toggle_arranged();
+    // A dialog stays above the window that asked
+    assert_eq!(lifted(&desk), [false, false, true]);
+}

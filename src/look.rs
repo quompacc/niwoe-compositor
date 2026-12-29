@@ -6,11 +6,12 @@
 use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
-use niwoe_tokens::{Color, Palette, Spacing, Taskbar, corners};
+use niwoe_tokens::{Color, Elevation, Palette, Spacing, Taskbar, corners};
 use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 
+use crate::shadow::Cast;
 use crate::state::State;
 
 /// Where a held window would go, over what lies there.
@@ -54,6 +55,8 @@ pub struct Pointing {
 }
 
 pub struct Look {
+    /// "Kompakt" rather than "Schwebend".
+    square: bool,
     pub palette: Palette,
     /// Between windows side by side.
     pub gap: f64,
@@ -102,6 +105,7 @@ impl Look {
         let layout = known_layout(input.keyboard_layout);
         let variant = input.keyboard_variant.filter(|_| layout.is_some());
         Self {
+            square,
             palette: style.palette,
             gap: gap.into(),
             cursor: config.cursor.clone().unwrap_or_default(),
@@ -132,6 +136,23 @@ impl Look {
         } else {
             self.palette.border
         })
+    }
+
+    /// The shadow of a window that lies free (`lifted`) or beside others. In
+    /// "Kompakt" those are too close together for one.
+    pub fn shadow(&self, lifted: bool, active: bool) -> Option<Cast> {
+        let level = match (lifted, self.square) {
+            (true, _) => Elevation::CARD,
+            (false, false) => Elevation::WINDOW,
+            (false, true) => return None,
+        };
+        let part = if active {
+            1.0
+        } else {
+            Elevation::WINDOW_INACTIVE
+        };
+        let strength = level.alpha(self.palette.is_light()) * part;
+        Some(Cast { level, strength })
     }
 
     pub fn place(&self) -> [f32; 4] {

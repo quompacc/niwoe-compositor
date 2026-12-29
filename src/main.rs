@@ -26,6 +26,7 @@ mod probe;
 mod real;
 mod scene;
 mod screen;
+mod shadow;
 mod state;
 mod windows;
 mod x11;

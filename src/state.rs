@@ -56,6 +56,7 @@ use crate::lock::Lock;
 use crate::look::Look;
 use crate::monitors::Monitor;
 use crate::real::Real;
+use crate::shadow::Shadows;
 use crate::windows::Known;
 use crate::x11::X11;
 
@@ -99,6 +100,7 @@ pub struct State {
     pub desk: Desk,
     pub hud: Hud,
     pub glass: Glass,
+    pub shadows: Shadows,
     pub held: Option<Held>,
     pub windows: HashMap<Id, Known>,
     pub last_id: Id,
@@ -233,6 +235,7 @@ impl State {
         };
 
         let glass = Glass::new(screen.renderer());
+        let shadows = Shadows::new(screen.renderer());
         let capture = Capture::new(&dh);
         let socket = listen(display, event_loop)?;
         let ipc = Ipc::listen(&socket, &event_loop.handle())?;
@@ -248,6 +251,7 @@ impl State {
             look,
             hud: Hud::default(),
             glass,
+            shadows,
             held: None,
             windows: HashMap::new(),
             last_id: 0,

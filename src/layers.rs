@@ -196,8 +196,8 @@ impl State {
             };
             let at = place.loc.to_physical_precise_round(view.scale);
             let (root, none) = (one.wl_surface(), Point::default());
-            self.glass
-                .surface(renderer, root, none, at, view, None, out);
+            self.glass.menus(renderer, root, none, at, view, out);
+            self.glass.surface(renderer, root, at, view, None, out);
         }
     }
 }

@@ -142,6 +142,11 @@ impl Desk {
         self.places[place].spaces[self.current].arranged
     }
 
+    /// Lies free over the others, not in a place beside them.
+    pub fn is_lifted(&self, win: &Win) -> bool {
+        win.mode == Mode::Free && (win.dialog || !self.space_of(win).arranged)
+    }
+
     pub fn focus(&self) -> Option<Id> {
         self.focus
     }
