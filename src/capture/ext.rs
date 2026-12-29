@@ -1,6 +1,7 @@
 //! `ext-image-copy-capture-v1`: a lasting view of the screen or of one
 //! window. Screen sharing (`xdg-desktop-portal-wlr`) uses it.
 
+use std::sync::Weak;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -57,6 +58,8 @@ struct Watched {
 pub struct Shared {
     pub number: u64,
     pub source: Source,
+    /// Copied by the program itself, without the desktop portal.
+    pub direct: bool,
 }
 
 fn source_of(source: &ImageCaptureSource) -> Option<Source> {
@@ -113,18 +116,33 @@ impl State {
 
     /// What is shared. A single picture is not: it is over by now.
     pub fn shared(&self) -> impl Iterator<Item = Shared> {
-        self.capture.sessions.iter().filter_map(|session| {
+        let recorders = self.capture.recorders.iter().filter_map(|watch| {
+            let watch = watch.upgrade()?;
+            Some(Shared {
+                number: watch.number,
+                source: watch.follows()?,
+                direct: true,
+            })
+        });
+        let sessions = self.capture.sessions.iter().filter_map(|session| {
             let watched = session.user_data().get::<Watched>()?;
             let lasts = watched.copies.load(Ordering::Relaxed) > 1;
             lasts.then_some(Shared {
                 number: watched.number,
                 source: source_of(&session.source())?,
+                direct: false,
             })
-        })
+        });
+        sessions.chain(recorders)
     }
 
     /// The user ends it. Whether there was such a one.
     pub fn stop_sharing(&mut self, number: u64) -> bool {
+        let mut recorders = self.capture.recorders.iter().filter_map(Weak::upgrade);
+        if let Some(watch) = recorders.find(|watch| watch.number == number) {
+            watch.stopped.store(true, Ordering::Relaxed);
+            return true;
+        }
         let before = self.capture.sessions.len();
         // Dropping a session tells its program
         self.capture.sessions.retain(|session| {

@@ -46,15 +46,39 @@ pub struct Lit {
     pub failed: bool,
     /// When the last picture came.
     pub last: Option<Instant>,
+    /// When the last picture was sent, while it is on its way.
+    pub sent: Option<Instant>,
+    /// Somebody looks after it, see `State::watch`.
+    pub watched: bool,
+    /// Pictures in a row that could not be sent.
+    pub misses: u32,
 }
 
 impl Lit {
+    /// What the screen can do may change while it is plugged in.
+    fn learn_modes(&mut self, modes: &[DrmMode]) {
+        if self.modes == modes {
+            return;
+        }
+        self.modes = modes.to_vec();
+        for old in self.output.modes() {
+            self.output.delete_mode(old);
+        }
+        for mode in modes {
+            self.output.add_mode(Mode::from(*mode));
+        }
+        if let Some(preferred) = choose(modes, None) {
+            self.output.set_preferred(preferred.into());
+        }
+    }
+
     /// Somebody else used the screen.
     pub fn forget(&mut self) {
         if let Err(error) = self.compositor.reset_state() {
             tracing::warn!("{}: {error}", self.output.name());
         }
         (self.waiting, self.dark, self.last) = (false, false, None);
+        self.sent = None;
     }
 }
 
@@ -148,6 +172,9 @@ impl Real {
             veiled: false,
             failed: false,
             last: None,
+            sent: None,
+            watched: false,
+            misses: 0,
         });
         Ok(output)
     }
@@ -227,6 +254,12 @@ impl State {
         }
     }
 
+    /// Screens are plugged in, but none can be used.
+    pub(super) fn is_blind(&mut self) -> bool {
+        self.real()
+            .is_some_and(|real| real.lit.is_empty() && !real.find().is_empty())
+    }
+
     /// Look which screens are there, and give each a picture.
     pub fn scan_screens(&mut self) {
         let Some(real) = self.real().filter(|r| r.drm.is_active()) else {
@@ -254,7 +287,9 @@ impl State {
             let wanted = kept.and_then(|kept| kept.mode.clone());
             let name = found.name.clone();
             let Some(real) = self.real() else { return };
-            if real.lit.iter().any(known) {
+            if let Some(lit) = real.lit.iter_mut().find(|lit| known(lit)) {
+                // The window of a virtual machine has another size by now
+                lit.learn_modes(found.connector.modes());
                 continue;
             }
             match real.light(found, wanted.as_ref()) {

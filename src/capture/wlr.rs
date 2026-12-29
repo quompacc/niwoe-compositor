@@ -1,8 +1,8 @@
 //! `wlr-screencopy-unstable-v1`: one copy of the screen, or of a part of
 //! it, at a time. The screenshot tool of NIWOE and `wf-recorder` use it.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use smithay::backend::allocator::Fourcc;
@@ -27,11 +27,40 @@ pub type Manager = ZwlrScreencopyManagerV1;
 pub struct Global;
 
 /// Belongs to one manager and all its frames.
-#[derive(Default)]
-pub struct Watcher(Seen);
+pub struct Watcher(Arc<Watch>);
+
+/// What is known of a program that copies by this protocol.
+pub struct Watch {
+    pub number: u64,
+    seen: Seen,
+    /// How often it copied each screen.
+    copies: Mutex<Vec<(Source, u64)>>,
+    /// The user does not want it to.
+    pub stopped: AtomicBool,
+}
+
+impl Watch {
+    fn count(&self, source: Source) {
+        let Ok(mut copies) = self.copies.lock() else {
+            return;
+        };
+        match copies.iter_mut().find(|(of, _)| *of == source) {
+            Some((_, times)) => *times += 1,
+            None => copies.push((source, 1)),
+        }
+    }
+
+    /// The screen it follows. One or two pictures of it are a screenshot.
+    pub fn follows(&self) -> Option<Source> {
+        let copies = self.copies.lock().ok()?;
+        let stopped = self.stopped.load(Ordering::Relaxed);
+        let mut often = copies.iter().filter(|(_, times)| *times > 2 && !stopped);
+        often.next().map(|(source, _)| *source)
+    }
+}
 
 pub struct Frame {
-    seen: Seen,
+    watch: Arc<Watch>,
     pointer: bool,
     /// The screen and the part of it, `None` if there is nothing to copy.
     part: Option<(Source, Rectangle<i32, Physical>)>,
@@ -65,13 +94,23 @@ impl Asked {
 impl GlobalDispatch2<Manager, State> for Global {
     fn bind(
         &self,
-        _: &mut State,
+        state: &mut State,
         _: &DisplayHandle,
         _: &Client,
         manager: New<Manager>,
         init: &mut DataInit<'_, State>,
     ) {
-        init.init(manager, Watcher::default());
+        let capture = &mut state.capture;
+        capture.last_session += 1;
+        let watch = Arc::new(Watch {
+            number: capture.last_session,
+            seen: Seen::default(),
+            copies: Mutex::default(),
+            stopped: AtomicBool::new(false),
+        });
+        capture.recorders.retain(|r| r.strong_count() > 0);
+        capture.recorders.push(Arc::downgrade(&watch));
+        init.init(manager, Watcher(watch));
     }
 
     fn can_view(&self, client: &Client) -> bool {
@@ -138,7 +177,7 @@ impl Dispatch2<Manager, State> for Watcher {
             _ => return,
         };
         let data = Frame {
-            seen: Arc::<AtomicU64>::clone(&self.0),
+            watch: self.0.clone(),
             pointer: pointer != 0,
             part,
             used: AtomicBool::new(false),
@@ -178,6 +217,10 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for Frame {
         let Some((source, part)) = self.part else {
             return;
         };
+        if self.watch.stopped.load(Ordering::Relaxed) {
+            return frame.failed();
+        }
+        self.watch.count(source);
         let asked = Asked {
             frame: frame.clone(),
             damage,
@@ -187,7 +230,7 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for Frame {
             pointer: self.pointer,
             part,
             buffer,
-            seen: self.seen.clone(),
+            seen: self.watch.seen.clone(),
             who: Who::Wlr(asked),
         };
         state.want(wanted, !damage);

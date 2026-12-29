@@ -16,10 +16,10 @@ pub struct Place {
 }
 
 impl Place {
-    pub(super) fn new(name: &str, number: u64, screen: Rect, room: Rect) -> Self {
+    pub(super) fn new(name: &str, number: u64, screen: Rect, room: Rect, arranged: bool) -> Self {
         let space = Space {
             split: (0.5, 0.5),
-            arranged: false,
+            arranged,
         };
         Self {
             name: name.into(),
@@ -81,7 +81,7 @@ impl Desk {
                 }
                 None => {
                     self.numbers += 1;
-                    Place::new(name, self.numbers, *screen, *room)
+                    Place::new(name, self.numbers, *screen, *room, self.arranged)
                 }
             };
             self.places.push(place);

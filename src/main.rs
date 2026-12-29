@@ -5,6 +5,7 @@
 //! from a console without a desktop.
 //! `niwoe-compositor --probe SCRIPT` runs without a screen, see `probe.rs`.
 
+mod awake;
 mod capture;
 mod cursor;
 mod desk;
@@ -24,6 +25,7 @@ mod nested;
 mod paint;
 mod previews;
 mod probe;
+mod programs;
 mod real;
 mod scene;
 mod screen;
@@ -38,16 +40,23 @@ mod x11;
 const LOG: &str = "warn,niwoe_compositor=info,smithay::backend::drm::device::fd=error,\
     smithay::backend::drm::surface::atomic=error";
 
+/// Tells `niwoe-session` to try niri instead.
+const NO_DESKTOP: i32 = 3;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env();
     tracing_subscriber::fmt()
         .with_env_filter(filter.unwrap_or_else(|_| LOG.into()))
         .with_writer(std::io::stderr)
         .init();
+    niwoe_sys::limits::many_files();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag, script] if flag == "--probe" => probe::run(script),
-        [flag, programs @ ..] if flag == "--session" => real::run(programs),
+        [flag, programs @ ..] if flag == "--session" => real::run(programs).map_err(|error| {
+            tracing::error!("no desktop: {error}");
+            std::process::exit(NO_DESKTOP)
+        }),
         programs => nested::run(programs),
     }
 }

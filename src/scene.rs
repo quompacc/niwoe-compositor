@@ -12,6 +12,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::CursorImageStatus;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Point, Rectangle};
 
 use smithay::wayland::shell::wlr_layer::Layer;
@@ -22,6 +23,9 @@ use crate::hud::{bar_rect, chips_rect};
 use crate::monitors::View;
 use crate::shadow::Shadow;
 use crate::state::{Held, Screen, State};
+
+/// The beat of what nobody sees.
+const UNSEEN: Duration = Duration::from_secs(1);
 
 render_elements! {
     pub Piece<=GlesRenderer>;
@@ -222,12 +226,41 @@ impl State {
         }
     }
 
+    /// Programs nobody sees may draw as well, but slowly: some wait for it
+    /// and would hang, and could not even be closed.
+    pub fn beat_unseen(&mut self) {
+        if std::mem::replace(&mut self.beating, true) {
+            return;
+        }
+        let timer = Timer::from_duration(UNSEEN);
+        let set = self.events.insert_source(timer, |_, (), state| {
+            state.beating = false;
+            let all = state.asleep || state.lock.hides();
+            let time = state.started.elapsed();
+            for (id, known) in &state.windows {
+                let Some(win) = state.desk.get(*id) else {
+                    continue;
+                };
+                if all || !state.desk.shown().any(|w| w.id == *id) {
+                    let output = state.output(win.place());
+                    let on = |_: &_, _: &_| Some(output.clone());
+                    known
+                        .window
+                        .send_frame(output, time, Some(Duration::ZERO), on);
+                }
+            }
+            TimeoutAction::Drop
+        });
+        self.beating = set.is_ok();
+    }
+
     /// After every round of events.
     pub fn tidy(&mut self) {
         self.space.refresh();
         self.spread_dirt();
         self.popups.cleanup();
         self.check_lock();
+        self.check_awake();
         if std::mem::take(&mut self.focus_left) {
             self.end_hold();
             self.let_hold();

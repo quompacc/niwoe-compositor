@@ -50,7 +50,7 @@ Im Probefenster ist `Alt` die Befehlstaste, weil `Super` dem Desktop außen geh�
 | | `Tab`, `Enter`, Umschalt+`F`, Umschalt+`E` | nächstes Fenster, Terminal, Vollbild, beenden |
 
 Regeln, die immer gelten: Ein Fenster öffnet dort, wo man ist. Kein Fenster wandert wegen eines anderen. Was mit den
-Tasten geht, geht auch mit der Maus; noch ohne Maus: Anordnen. Programme mit eigenen Fensterknöpfen (Firefox) bekommen
+Tasten geht, geht auch mit der Maus (Anordnen: Einstellungen, „Schreibtisch“). Programme mit eigenen Fensterknöpfen (Firefox) bekommen
 unsere nicht dazu.
 
 Ohne Befehlstaste: `Druck` für das Bildschirmfoto, `Alt+Leertaste` für die Suche, die Tasten für Ton, Helligkeit und
@@ -77,6 +77,10 @@ abgesteckt, rückt es ganz sichtbar auf den ersten und kehrt an seinen Platz zur
   ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
 - `shadow.rs`: der Schatten um ein Fenster, mit den Werten der Shell. Liegt das Fenster in „Kompakt“ neben anderen, hat
   es keinen.
+- `awake.rs`: ein Film hält den Bildschirm wach, solange man ihn sieht. `lock.rs`: Sperre; stirbt der Sperrbildschirm,
+  bleibt zu und er wird neu gestartet. `programs.rs`: startet Programme.
+- `real/`: Bildschirme und Eingabe ohne anderen Desktop. Kommt ein Bild nicht an (Standby, Grafikfehler), wird der
+  Bildschirm neu eingerichtet. Geht der Start nicht, endet er mit Code 3, und `niwoe-session` nimmt niri.
 - `layers.rs`: Leiste, Startmenü, Hintergrundbild und Meldungen der Shell.
 - `lock.rs`: die Sperre. Ab der Anfrage bekommt nur noch der Sperrbildschirm (`niwoe-lock`) Tasten und Klicks. Stürzt er
   ab, bleibt gesperrt, und ein neuer darf übernehmen. „Gesperrt“ kommt erst, wenn jeder Bildschirm die Fenster nicht mehr zeigt.

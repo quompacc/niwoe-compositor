@@ -213,6 +213,7 @@ impl State {
     pub fn sleep(&mut self) {
         self.asleep = true;
         self.dirty = true;
+        self.beat_unseen();
     }
 
     pub fn wake(&mut self) {

@@ -1,10 +1,13 @@
 //! The screens there are, each with a picture of its own. `monitors` and the
 //! places of the desk stand in the same order.
 
+use std::time::Duration;
+
 use niwoe_config::OutputPositionConfig as At;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::layer_map_for_output;
 use smithay::output::Output;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -16,6 +19,9 @@ use smithay::wayland::fractional_scale::with_fractional_scale;
 
 use crate::desk::{Place, Rect, Shape, Wish, lay_out};
 use crate::state::State;
+
+/// So long programs may still ask for a screen that is gone.
+const FAREWELL: Duration = Duration::from_secs(10);
 
 pub struct Monitor {
     pub output: Output,
@@ -101,7 +107,13 @@ impl State {
         self.lock.forget(&gone.output);
         self.space.unmap_output(&gone.output);
         gone.output.leave_all();
-        self.display.remove_global::<Self>(gone.global);
+        // A program may be about to use it, and would be thrown out
+        self.display.disable_global::<Self>(gone.global.clone());
+        let timer = Timer::from_duration(FAREWELL);
+        let _ = self.events.insert_source(timer, move |_, (), state| {
+            state.display.remove_global::<Self>(gone.global.clone());
+            TimeoutAction::Drop
+        });
     }
 
     pub fn monitor_of(&self, output: &Output) -> Option<usize> {

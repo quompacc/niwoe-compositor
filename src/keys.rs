@@ -73,46 +73,279 @@ fn of_the_computer(key: u32) -> Option<Command> {
     })
 }
 
-fn with_command(key: u32, keys: &ModifiersState) -> Option<Command> {
-    let shift = keys.shift;
-    Some(match key {
-        k::KEY_q => Command::Close,
-        k::KEY_f if shift => Command::Fullscreen,
-        k::KEY_f => Command::Fill,
-        k::KEY_m => Command::Minimize,
-        k::KEY_Left => Command::Push(-1, 0),
-        k::KEY_Right => Command::Push(1, 0),
-        k::KEY_Up => Command::Push(0, -1),
-        k::KEY_Down => Command::Push(0, 1),
-        k::KEY_plus => Command::Widen(true),
-        k::KEY_minus => Command::Widen(false),
-        k::KEY_Tab => Command::Next,
-        k::KEY_t => Command::Arrange,
-        k::KEY_e if shift => Command::Quit,
-        k::KEY_1..=k::KEY_9 if shift => Command::Send((key - k::KEY_1) as usize),
-        k::KEY_1..=k::KEY_9 => Command::GoTo((key - k::KEY_1) as usize),
-        k::KEY_Return => Command::Start("niwoe-ctl launch terminal"),
-        k::KEY_b => Command::Start("niwoe-ctl launch browser"),
-        k::KEY_e => Command::Start("niwoe-ctl launch files"),
-        k::KEY_l => Command::Start("niwoe-lock"),
-        k::KEY_space => Command::Start("niwoe-ctl hub toggle"),
-        k::KEY_v if keys.ctrl => Command::Start("niwoe-ctl clipboard toggle"),
-        k::KEY_s => Command::Start("niwoe-ctl quick-settings toggle"),
-        k::KEY_i => Command::Start("niwoe-ctl settings open"),
-        k::KEY_n => Command::Start("niwoe-ctl notifications toggle"),
-        _ => return None,
-    })
+/// A key of the desktop, and how the shell lists it.
+struct Key {
+    sym: u32,
+    /// Its name with the keys to be held, as niri writes them.
+    name: &'static str,
+    command: Command,
+    /// In English; the shell translates it.
+    title: &'static str,
+    group: &'static str,
 }
 
-fn alone(key: u32, keys: &ModifiersState) -> Option<Command> {
-    let none = !keys.shift && !keys.logo;
-    Some(match key {
-        k::KEY_space if none && keys.alt && !keys.ctrl => Command::Start("niwoe-ctl search toggle"),
-        k::KEY_Print if none && keys.alt => Command::Start("niwoe-ctl screenshot window"),
-        k::KEY_Print if none && keys.ctrl => Command::Start("niwoe-ctl screenshot screen"),
-        k::KEY_Print if none => Command::Start("niwoe-ctl screenshot area"),
-        _ => return None,
-    })
+const fn key(
+    sym: u32,
+    name: &'static str,
+    command: Command,
+    title: &'static str,
+    group: &'static str,
+) -> Key {
+    Key {
+        sym,
+        name,
+        command,
+        title,
+        group,
+    }
+}
+
+const fn start(
+    sym: u32,
+    name: &'static str,
+    line: &'static str,
+    title: &'static str,
+    group: &'static str,
+) -> Key {
+    key(sym, name, Command::Start(line), title, group)
+}
+
+const HUB: &str = "hub";
+const WINDOWS: &str = "windows";
+const SPACES: &str = "workspaces";
+const PROGRAMS: &str = "programs";
+const SYSTEM: &str = "system";
+
+/// With the command key held. The workspaces have a rule of their own.
+const KEYS: &[Key] = &[
+    start(
+        k::KEY_space,
+        "Mod+Space",
+        "niwoe-ctl hub toggle",
+        "Open or close the Hub",
+        HUB,
+    ),
+    start(
+        k::KEY_v,
+        "Mod+Ctrl+V",
+        "niwoe-ctl clipboard toggle",
+        "Clipboard history",
+        HUB,
+    ),
+    start(
+        k::KEY_s,
+        "Mod+S",
+        "niwoe-ctl quick-settings toggle",
+        "Open or close the side panel",
+        HUB,
+    ),
+    start(
+        k::KEY_i,
+        "Mod+I",
+        "niwoe-ctl settings open",
+        "Open settings",
+        HUB,
+    ),
+    start(
+        k::KEY_n,
+        "Mod+N",
+        "niwoe-ctl notifications toggle",
+        "Open or close notifications",
+        HUB,
+    ),
+    key(k::KEY_q, "Mod+Q", Command::Close, "Close window", WINDOWS),
+    key(k::KEY_f, "Mod+F", Command::Fill, "Maximize window", WINDOWS),
+    key(
+        k::KEY_f,
+        "Mod+Shift+F",
+        Command::Fullscreen,
+        "Fullscreen",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_m,
+        "Mod+M",
+        Command::Minimize,
+        "Minimize window",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_Left,
+        "Mod+Left",
+        Command::Push(-1, 0),
+        "Window to the left side",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_Right,
+        "Mod+Right",
+        Command::Push(1, 0),
+        "Window to the right side",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_Up,
+        "Mod+Up",
+        Command::Push(0, -1),
+        "Window up or maximized",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_Down,
+        "Mod+Down",
+        Command::Push(0, 1),
+        "Window down or free again",
+        WINDOWS,
+    ),
+    start(
+        k::KEY_plus,
+        "Mod+Alt+Plus",
+        "niwoe-screenshot --magnify",
+        "Magnifier",
+        SYSTEM,
+    ),
+    key(
+        k::KEY_plus,
+        "Mod+Plus",
+        Command::Widen(true),
+        "Make window wider",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_minus,
+        "Mod+Minus",
+        Command::Widen(false),
+        "Make window narrower",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_Tab,
+        "Mod+Tab",
+        Command::Next,
+        "Switch to the next window",
+        WINDOWS,
+    ),
+    key(
+        k::KEY_t,
+        "Mod+T",
+        Command::Arrange,
+        "Windows side by side or free",
+        WINDOWS,
+    ),
+    start(
+        k::KEY_Return,
+        "Mod+Return",
+        "niwoe-ctl launch terminal",
+        "Open terminal",
+        PROGRAMS,
+    ),
+    start(
+        k::KEY_b,
+        "Mod+B",
+        "niwoe-ctl launch browser",
+        "Open browser",
+        PROGRAMS,
+    ),
+    start(
+        k::KEY_e,
+        "Mod+E",
+        "niwoe-ctl launch files",
+        "Open files",
+        PROGRAMS,
+    ),
+    start(k::KEY_l, "Mod+L", "niwoe-lock", "Lock screen", SYSTEM),
+    key(
+        k::KEY_e,
+        "Mod+Shift+E",
+        Command::Quit,
+        "End session",
+        SYSTEM,
+    ),
+];
+
+/// Without the command key.
+const ALONE: &[Key] = &[
+    start(
+        k::KEY_space,
+        "Alt+Space",
+        "niwoe-ctl search toggle",
+        "Open or close the search",
+        HUB,
+    ),
+    start(
+        k::KEY_Print,
+        "Print",
+        "niwoe-ctl screenshot area",
+        "Take a screenshot or recording",
+        SYSTEM,
+    ),
+    start(
+        k::KEY_Print,
+        "Ctrl+Print",
+        "niwoe-ctl screenshot screen",
+        "Screenshot of the screen",
+        SYSTEM,
+    ),
+    start(
+        k::KEY_Print,
+        "Alt+Print",
+        "niwoe-ctl screenshot window",
+        "Screenshot of a window",
+        SYSTEM,
+    ),
+];
+
+impl Key {
+    fn holds(&self, held: &str) -> bool {
+        self.name.split('+').any(|part| part == held)
+    }
+
+    /// How well the held keys fit: all it needs, and as few others as can be.
+    fn fits(&self, keys: &ModifiersState) -> Option<usize> {
+        let pairs = [
+            (self.holds("Ctrl"), keys.ctrl),
+            (self.holds("Alt"), keys.alt),
+            (self.holds("Shift"), keys.shift),
+        ];
+        let lacks = pairs.iter().any(|(needs, held)| *needs && !held);
+        (!lacks).then(|| pairs.iter().filter(|(needs, held)| needs != held).count())
+    }
+}
+
+fn with_command(sym: u32, keys: &ModifiersState) -> Option<Command> {
+    if let k::KEY_1..=k::KEY_9 = sym {
+        let space = (sym - k::KEY_1) as usize;
+        return Some(if keys.shift {
+            Command::Send(space)
+        } else {
+            Command::GoTo(space)
+        });
+    }
+    let all = KEYS.iter().filter(|key| key.sym == sym);
+    let all = all.filter_map(|key| Some((key.fits(keys)?, key.command)));
+    all.min_by_key(|(others, _)| *others)
+        .map(|(_, command)| command)
+}
+
+fn alone(sym: u32, keys: &ModifiersState) -> Option<Command> {
+    let all = ALONE.iter().filter(|_| !keys.logo);
+    let mut all = all.filter(|key| key.sym == sym);
+    all.find(|key| key.fits(keys) == Some(0))
+        .map(|key| key.command)
+}
+
+/// All of them for the list of the shell.
+pub fn listed() -> Vec<serde_json::Value> {
+    let one = |name: &str, title: &str, group: &str| serde_json::json!({ "key": name, "title": title, "group": group });
+    let all = KEYS.iter().chain(ALONE);
+    let mut all: Vec<_> = all.map(|k| one(k.name, k.title, k.group)).collect();
+    for n in 1..=crate::desk::SPACES {
+        let title = format!("Go to workspace {n}");
+        all.push(one(&format!("Mod+{n}"), &title, SPACES));
+        let title = format!("Move window to workspace {n}");
+        all.push(one(&format!("Mod+Shift+{n}"), &title, SPACES));
+    }
+    all
 }
 
 impl State {
@@ -163,6 +396,24 @@ mod tests {
             assert!(found.is_some_and(|c| !c.when_locked()));
         }
         assert!(alone(k::KEY_Print, &keys(false, false, false)).is_some_and(|c| !c.when_locked()));
+    }
+
+    #[test]
+    fn the_keys_held_choose_between_commands() {
+        let shift = keys(false, false, true);
+        assert_eq!(with_command(k::KEY_f, &shift), Some(Command::Fullscreen));
+        let none = keys(false, false, false);
+        assert_eq!(with_command(k::KEY_f, &none), Some(Command::Fill));
+        assert_eq!(with_command(k::KEY_v, &none), None);
+        let alt = keys(false, true, false);
+        assert!(matches!(
+            with_command(k::KEY_plus, &alt),
+            Some(Command::Start(_))
+        ));
+        // The command key may be Alt itself, on another desktop
+        assert_eq!(with_command(k::KEY_q, &alt), Some(Command::Close));
+        assert!(alone(k::KEY_space, &alt).is_some());
+        assert_eq!(alone(k::KEY_space, &shift), None);
     }
 
     #[test]

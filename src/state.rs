@@ -26,6 +26,7 @@ use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
@@ -48,7 +49,7 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::capture::Capture;
 use crate::cursor::Drawn;
-use crate::desk::{Desk, Id, Moving, Resizing};
+use crate::desk::{Desk, Id, Moving, Resizing, SPACES};
 use crate::glass::Glass;
 use crate::hud::Hud;
 use crate::ipc::Ipc;
@@ -60,6 +61,10 @@ use crate::real::Real;
 use crate::shadow::Shadows;
 use crate::windows::Known;
 use crate::x11::X11;
+
+/// Connections at once, of all programs and from one sandbox.
+const PROGRAMS: usize = 1000;
+const BOXED: usize = 100;
 
 /// Where the picture goes.
 pub enum Screen {
@@ -131,6 +136,12 @@ pub struct State {
     pub pointer_hint: Option<(WlSurface, Point<f64, Logical>)>,
     /// The keyboard went to another window.
     pub focus_left: bool,
+    /// The surfaces that keep the screens on.
+    pub awake: Vec<WlSurface>,
+    /// What nobody sees gets its beat soon.
+    pub beating: bool,
+    /// Held by every program that is connected, to count them.
+    count: Arc<()>,
     pub x11: Option<X11>,
 
     pub seat: Seat<Self>,
@@ -166,6 +177,7 @@ pub struct Protocols {
     _hold: PointerConstraintsState,
     _relative: RelativePointerManagerState,
     _sandboxes: SecurityContextState,
+    _awake: IdleInhibitManagerState,
 }
 
 impl State {
@@ -234,6 +246,7 @@ impl State {
             _hold: PointerConstraintsState::new::<Self>(&dh),
             _relative: RelativePointerManagerState::new::<Self>(&dh),
             _sandboxes: SecurityContextState::new::<Self, _>(&dh, is_trusted),
+            _awake: IdleInhibitManagerState::new::<Self>(&dh),
         };
 
         let glass = Glass::new(screen.renderer());
@@ -273,11 +286,14 @@ impl State {
             repeating: None,
             pointer_hint: None,
             focus_left: false,
+            awake: Vec::new(),
+            beating: false,
+            count: Arc::new(()),
             x11: None,
             seat,
             protocols,
         };
-        state.desk.set_gap(state.look.gap);
+        state.use_desk_settings(None);
         crate::look::follow(&event_loop.handle());
         Ok(state)
     }
@@ -297,8 +313,23 @@ impl State {
         }
         self.hud.forget();
         self.drawn_cursors.clear();
-        self.desk.set_gap(self.look.gap);
+        self.use_desk_settings(Some(&before));
         self.arrange();
+    }
+
+    /// What the settings say about windows and workspaces. What did not
+    /// change stays as the user has it now.
+    fn use_desk_settings(&mut self, before: Option<&Look>) {
+        self.desk.set_gap(self.look.gap);
+        if before.is_none_or(|b| b.side_by_side != self.look.side_by_side) {
+            self.desk.arrange_all(self.look.side_by_side);
+        }
+        let names = &self.look.spaces;
+        if before.is_none_or(|b| b.spaces != *names) {
+            for space in 0..SPACES {
+                self.desk.set_name(space, names.get(space).cloned());
+            }
+        }
     }
 
     fn set_keyboard(&mut self) {
@@ -332,11 +363,8 @@ impl State {
             Some(x11) => command.env("DISPLAY", &x11.display),
             None => command.env_remove("DISPLAY"),
         };
-        let child = command.spawn();
-        match child {
-            // Someone has to wait for it, or it stays behind as a zombie
-            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-            Err(error) => tracing::warn!("{program}: {error}"),
+        if let Err(error) = crate::programs::start(command, || {}) {
+            tracing::warn!("{program}: {error}");
         }
     }
 }
@@ -379,6 +407,14 @@ pub struct Client {
     pub compositor: CompositorClientState,
     /// It runs in a sandbox, such as Flatpak's.
     sandboxed: bool,
+    /// Only held, see `State::take_program`.
+    _counted: Vec<Arc<()>>,
+}
+
+impl Client {
+    pub fn is_sandboxed(&self) -> bool {
+        self.sandboxed
+    }
 }
 
 /// Whether a program may see the screen, the clipboard history, the list of
@@ -389,7 +425,13 @@ pub fn is_trusted(client: &smithay::reexports::wayland_server::Client) -> bool {
 }
 
 impl State {
-    fn take_program(&mut self, stream: std::os::unix::net::UnixStream, about: Client) {
+    fn take_program(&mut self, stream: std::os::unix::net::UnixStream, mut about: Client) {
+        // Else one program could leave none for the others, and nobody could
+        // even start the lock screen
+        if Arc::strong_count(&self.count) > PROGRAMS {
+            return tracing::warn!("too many programs");
+        }
+        about._counted.push(self.count.clone());
         if let Err(error) = self.display.insert_client(stream, Arc::new(about)) {
             tracing::warn!("a program could not connect: {error}");
         }
@@ -400,9 +442,14 @@ impl SecurityContextHandler for State {
     /// A sandbox opens a door of its own for the programs in it.
     fn context_created(&mut self, door: SecurityContextListenerSource, about: SecurityContext) {
         tracing::info!("a sandbox: {:?} {:?}", about.sandbox_engine, about.app_id);
-        let added = self.events.insert_source(door, |stream, (), state| {
+        let count = Arc::new(());
+        let added = self.events.insert_source(door, move |stream, (), state| {
+            if Arc::strong_count(&count) > BOXED {
+                return tracing::warn!("too many connections from a sandbox");
+            }
             let about = Client {
                 sandboxed: true,
+                _counted: vec![count.clone()],
                 ..Client::default()
             };
             state.take_program(stream, about);

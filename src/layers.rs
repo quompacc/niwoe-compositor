@@ -111,6 +111,11 @@ impl State {
         }
     }
 
+    pub fn layer_of(&self, surface: &WlSurface) -> Option<LayerSurface> {
+        let map = layer_map_for_output(self.output(self.layer_monitor(surface)?));
+        map.layer_for_surface(surface, Kind::TOPLEVEL).cloned()
+    }
+
     /// The screen a surface of the shell is on.
     pub fn layer_monitor(&self, surface: &WlSurface) -> Option<usize> {
         self.monitors.iter().position(|monitor| {

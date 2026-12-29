@@ -88,6 +88,8 @@ pub struct Desk {
     names: [Option<String>; SPACES],
     /// Between windows side by side, and around them.
     gap: f64,
+    /// Windows stand side by side on a new screen.
+    arranged: bool,
     /// From the lowest to the topmost.
     windows: Vec<Win>,
     focus: Option<Id>,
@@ -108,13 +110,14 @@ impl Desk {
     pub fn new(width: f64, height: f64) -> Self {
         let screen = Rect::new(0.0, 0.0, width, height);
         Self {
-            places: vec![Place::new("", 0, screen, screen)],
+            places: vec![Place::new("", 0, screen, screen, false)],
             away: Vec::new(),
             numbers: 0,
             here: 0,
             current: 0,
             names: Default::default(),
             gap: 8.0,
+            arranged: false,
             windows: Vec::new(),
             focus: None,
             opened: 0,
@@ -359,6 +362,21 @@ impl Desk {
     pub fn set_mode(&mut self, id: Id, mode: Mode) {
         if let Some(win) = self.get_mut(id) {
             win.mode = mode;
+        }
+    }
+
+    /// On every workspace of every screen, also of those still to come.
+    pub fn arrange_all(&mut self, on: bool) {
+        self.arranged = on;
+        for place in self.places.iter_mut().chain(&mut self.away) {
+            for space in &mut place.spaces {
+                space.arranged = on;
+            }
+        }
+        for win in self.windows.iter_mut().filter(|_| on) {
+            if matches!(win.mode, Mode::Snapped(_)) {
+                win.mode = Mode::Free;
+            }
         }
     }
 

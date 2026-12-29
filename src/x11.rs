@@ -5,9 +5,8 @@
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
-use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::net::{SocketAddr, UnixListener};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,6 +15,9 @@ use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction, RegistrationToken, channel,
 };
 use smithay::reexports::rustix::io::dup;
+use smithay::reexports::rustix::net::{
+    AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, socket_with,
+};
 
 use crate::state::State;
 
@@ -29,9 +31,11 @@ pub struct X11 {
     pub display: String,
     lock: PathBuf,
     socket: PathBuf,
-    doors: [OwnedFd; 2],
+    door: OwnedFd,
+    /// Nobody answers there, so that programs come to the door.
+    _name: OwnedFd,
     /// Waiting for somebody to knock.
-    waiting: Vec<RegistrationToken>,
+    waiting: Option<RegistrationToken>,
     ended: channel::Sender<()>,
 }
 
@@ -52,7 +56,7 @@ impl X11 {
         }
         let (number, lock) = take_number()?;
         let socket = PathBuf::from(format!("{FOLDER}/X{number}"));
-        let doors = doors(&socket).inspect_err(|_| {
+        let (door, name) = door(&socket).inspect_err(|_| {
             let _ = std::fs::remove_file(&lock);
         })?;
         let (ended, server_ended) = channel::channel();
@@ -65,8 +69,9 @@ impl X11 {
             display: format!(":{number}"),
             lock,
             socket,
-            doors,
-            waiting: Vec::new(),
+            door,
+            _name: name,
+            waiting: None,
             ended,
         };
         followed.map_err(|error| io::Error::other(error.to_string()))?;
@@ -113,11 +118,16 @@ fn left_behind(lock: &Path) -> bool {
     owner.is_ok_and(|pid| !Path::new(&format!("/proc/{pid}")).exists())
 }
 
-/// X programs knock at a file or at a name without one.
-fn doors(socket: &Path) -> io::Result<[OwnedFd; 2]> {
-    let name = SocketAddr::from_abstract_name(socket.as_os_str().as_encoded_bytes())?;
-    let doors = [UnixListener::bind_addr(&name)?, UnixListener::bind(socket)?];
-    Ok(doors.map(OwnedFd::from))
+/// X programs knock at a file, and before that at a name without one. That
+/// name could be reached from a sandbox that may use the network but not
+/// X11. So it is only taken, for nobody else to answer there: refused, a
+/// program goes on to the file.
+fn door(socket: &Path) -> io::Result<(OwnedFd, OwnedFd)> {
+    let name = SocketAddrUnix::new_abstract_name(socket.as_os_str().as_encoded_bytes())?;
+    let flags = SocketFlags::CLOEXEC;
+    let taken = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    bind(&taken, &name)?;
+    Ok((UnixListener::bind(socket)?.into(), taken))
 }
 
 impl State {
@@ -132,30 +142,25 @@ impl State {
 
     fn wait_for_x11(&mut self) {
         let Some(x11) = &mut self.x11 else { return };
-        for door in &x11.doors {
-            let Ok(door) = door.try_clone() else { continue };
-            let source = Generic::new(door, Interest::READ, Mode::Level);
-            let added = self.events.insert_source(source, |_, _, state| {
-                state.start_x11();
-                Ok(PostAction::Continue)
-            });
-            x11.waiting.extend(added.ok());
-        }
+        let Ok(door) = x11.door.try_clone() else {
+            return;
+        };
+        let source = Generic::new(door, Interest::READ, Mode::Level);
+        let added = self.events.insert_source(source, |_, _, state| {
+            state.start_x11();
+            Ok(PostAction::Continue)
+        });
+        x11.waiting = added.ok();
     }
 
     /// Somebody knocked. The server opens, and we no longer listen.
     fn start_x11(&mut self) {
         let Some(x11) = &mut self.x11 else { return };
-        for source in x11.waiting.drain(..) {
+        if let Some(source) = x11.waiting.take() {
             self.events.remove(source);
         }
-        // Copies, since only those are handed on to another program
-        let Ok(doors) = x11
-            .doors
-            .iter()
-            .map(|door| dup(door.as_fd()))
-            .collect::<Result<Vec<_>, _>>()
-        else {
+        // A copy, since only that is handed on to another program
+        let Ok(door) = dup(x11.door.as_fd()) else {
             return;
         };
         let mut program = Command::new(PROGRAM);
@@ -163,21 +168,16 @@ impl State {
             .arg(&x11.display)
             .env("WAYLAND_DISPLAY", &self.socket)
             .env_remove("DISPLAY");
-        for door in &doors {
-            program.args(["-listenfd", &door.as_raw_fd().to_string()]);
-        }
-        match program.spawn() {
-            Ok(mut server) => {
-                let ended = x11.ended.clone();
-                std::thread::spawn(move || {
-                    let _ = server.wait();
-                    // At once would be a storm if it cannot run at all
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    let _ = ended.send(());
-                });
-            }
-            // Asked again, it would fail again
-            Err(error) => tracing::warn!("no X11 programs: {PROGRAM}: {error}"),
+        program.args(["-listenfd", &door.as_raw_fd().to_string()]);
+        let ended = x11.ended.clone();
+        let started = crate::programs::start(program, move || {
+            // At once would be a storm if it cannot run at all
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let _ = ended.send(());
+        });
+        // Asked again, it would fail again
+        if let Err(error) = started {
+            tracing::warn!("no X11 programs: {PROGRAM}: {error}");
         }
     }
 }
@@ -199,5 +199,24 @@ mod tests {
         assert!(!left_behind(&lock));
         std::fs::remove_file(&lock).unwrap();
         assert!(!left_behind(&lock));
+    }
+
+    #[test]
+    fn programs_come_in_by_the_file_and_not_by_the_bare_name() {
+        use std::os::linux::net::SocketAddrExt;
+        use std::os::unix::net::{SocketAddr, UnixStream};
+        let path = std::env::temp_dir().join(format!("niwoe-door-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let doors = door(&path).unwrap();
+        let name = SocketAddr::from_abstract_name(path.as_os_str().as_encoded_bytes()).unwrap();
+        let refused = UnixStream::connect_addr(&name).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
+        assert!(
+            UnixListener::bind_addr(&name).is_err(),
+            "nobody else can answer there"
+        );
+        assert!(UnixStream::connect(&path).is_ok());
+        drop(doors);
+        let _ = std::fs::remove_file(&path);
     }
 }

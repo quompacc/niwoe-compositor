@@ -33,6 +33,8 @@ const SPARE: usize = 16;
 #[derive(Deserialize)]
 pub enum Request {
     NiwoePreviews(Wanted),
+    /// Which keys do what.
+    NiwoeKeys,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +64,8 @@ struct Preview {
     /// The window has drawn since.
     old: bool,
     picture: Option<Picture>,
+    /// For this place there was none, until the window draws again.
+    failed: Option<Size<i32, Physical>>,
 }
 
 struct Picture {
@@ -75,11 +79,13 @@ struct Picture {
 }
 
 impl Previews {
-    /// A window has drawn something.
-    pub fn touch(&mut self, id: Id) {
+    /// A window has drawn something. Whether that is to be seen here.
+    pub fn touch(&mut self, id: Id) -> bool {
+        let mut any = false;
         for preview in self.shown.iter_mut().filter(|p| p.asked.id == id) {
-            preview.old = true;
+            (preview.old, any) = (true, true);
         }
+        any
     }
 
     /// The surface is gone, and with it what lay on it.
@@ -157,6 +163,7 @@ impl State {
             let known = known.map(|at| before.swap_remove(at));
             Preview {
                 old: known.as_ref().is_none_or(|p| p.old),
+                failed: None,
                 picture: known.and_then(|p| p.picture),
                 asked,
             }
@@ -177,7 +184,8 @@ impl State {
             let preview = &self.previews.shown[at];
             let room = placed(preview.asked.part, card).size;
             let picture = preview.picture.as_ref();
-            if !preview.old && picture.is_some_and(|p| p.room == room) {
+            let tried = picture.map(|p| p.room).or(preview.failed);
+            if !preview.old && tried == Some(room) {
                 continue;
             }
             let id = preview.asked.id;
@@ -187,6 +195,7 @@ impl State {
             }
             let preview = &mut self.previews.shown[at];
             preview.old = false;
+            preview.failed = made.is_err().then_some(room);
             preview.picture = made.ok();
         }
     }
@@ -329,7 +338,13 @@ mod tests {
     fn a_request_of_the_shell_is_understood() {
         let line =
             r#"{"NiwoePreviews":{"surface":"card","windows":[{"id":3,"part":[0,0.5,1,0.5]}]}}"#;
-        let Request::NiwoePreviews(wanted) = serde_json::from_str(line).unwrap();
+        let Ok(Request::NiwoePreviews(wanted)) = serde_json::from_str(line) else {
+            panic!("not read");
+        };
+        assert!(matches!(
+            serde_json::from_str("\"NiwoeKeys\""),
+            Ok(Request::NiwoeKeys)
+        ));
         assert_eq!(wanted.surface, "card");
         let card = Rectangle::new((100, 50).into(), (200, 80).into());
         let place = placed(wanted.windows[0].part, card);

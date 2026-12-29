@@ -65,6 +65,10 @@ pub struct Look {
     pub pointing: Pointing,
     /// The screens as the user set them.
     pub outputs: Vec<OutputEntry>,
+    /// Windows stand side by side at first.
+    pub side_by_side: bool,
+    /// The names of the first workspaces.
+    pub spaces: Vec<String>,
 }
 
 /// As the renderer takes it: red first, premultiplied.
@@ -122,6 +126,8 @@ impl Look {
                 variant: variant.unwrap_or_default(),
             },
             outputs: config.outputs,
+            side_by_side: general.side_by_side,
+            spaces: config.workspaces.into_iter().map(|w| w.name).collect(),
         }
     }
 

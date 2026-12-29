@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
@@ -28,6 +28,7 @@ use smithay::wayland::background_effect::{
 };
 use smithay::wayland::compositor::{RectangleKind, RegionAttributes, with_states};
 
+use crate::capture::COPY;
 use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::State;
@@ -58,7 +59,11 @@ struct Programs {
 }
 
 /// Makes the glass. Without its programs there is none, but all the rest.
-pub struct Glass(Option<Programs>);
+pub struct Glass {
+    programs: Option<Programs>,
+    /// The blur made for copies of the screen, to be dropped with them.
+    copies: RefCell<Vec<Weak<RefCell<Kept>>>>,
+}
 
 impl Glass {
     pub fn new(renderer: &mut GlesRenderer) -> Self {
@@ -66,7 +71,19 @@ impl Glass {
         if let Err(error) = &programs {
             tracing::warn!("no blur behind glass: {error}");
         }
-        Self(programs.ok())
+        Self {
+            programs: programs.ok(),
+            copies: RefCell::default(),
+        }
+    }
+
+    /// Nobody copies the screen any more.
+    pub fn forget_copies(&self) {
+        for kept in self.copies.borrow_mut().drain(..) {
+            if let Some(kept) = kept.upgrade() {
+                kept.borrow_mut().textures.clear();
+            }
+        }
     }
 
     /// The menus of a surface, from the front to the back. `origin` is where
@@ -155,6 +172,9 @@ impl Glass {
             )
         });
         let parts = asked.or_else(|| whole.map(|all| vec![all]))?;
+        if view.number & COPY != 0 && kept.borrow().textures.is_empty() {
+            self.copies.borrow_mut().push(Rc::downgrade(&kept));
+        }
         let parts = parts.iter().map(|r| placed(*r, at, view.scale)).collect();
         // One pane per surface, known again in the next picture
         self.pane(
@@ -166,7 +186,7 @@ impl Glass {
 
     /// Glass at these places of the screen, its blur kept in `kept`.
     pub fn pane(&self, id: Id, parts: Vec<Rectangle<i32, Physical>>, kept: Shared) -> Option<Pane> {
-        let programs = self.0.clone()?;
+        let programs = self.programs.clone()?;
         let around = parts
             .iter()
             .copied()
@@ -385,10 +405,8 @@ impl RenderElement<GlesRenderer> for Pane {
             guard.as_mut().bind(&mut textures.textures[0])?
         };
         let to = Rectangle::from_size(from.size);
-        frame
-            .blit_to(&mut target, from, to, TextureFilter::Linear)?
-            .wait()
-            .ok();
+        // The graphics card keeps the order itself
+        let _ = frame.blit_to(&mut target, from, to, TextureFilter::Linear)?;
         drop(target);
 
         let mut guard = frame.renderer();

@@ -14,6 +14,11 @@ use crate::state::{Screen, State};
 
 /// Before trying again what did not work.
 const RETRY: Duration = Duration::from_millis(500);
+/// After so many failures in a row the screen is set up anew.
+const MISSES: u32 = 4;
+/// A picture that takes longer is lost. Some cards need three seconds to
+/// switch a screen on.
+const LOST: Duration = Duration::from_secs(8);
 
 /// How long one picture stays.
 fn beat(output: &Output) -> Duration {
@@ -67,7 +72,9 @@ impl State {
                 if let Some(lit) = self.real().and_then(|r| r.on(crtc)) {
                     (lit.waiting, lit.dark, lit.failed) = (true, false, false);
                     lit.veiled = veiled;
+                    (lit.sent, lit.misses) = (Some(Instant::now()), 0);
                 }
+                self.watch(crtc);
                 self.shown(at);
             }
             // The same picture as before
@@ -86,12 +93,53 @@ impl State {
                 {
                     tracing::error!("no picture on {}: {error}", output.name());
                 }
+                if let Some(lit) = self.real().and_then(|r| r.on(crtc)) {
+                    lit.misses += 1;
+                    // Perhaps the card no longer is as we left it
+                    if lit.misses.is_multiple_of(MISSES) {
+                        lit.forget();
+                    }
+                }
                 self.rest(crtc, RETRY, |state, crtc| {
                     if let Some(at) = state.rested(crtc) {
                         state.monitors[at].redraw = true;
                     }
                 });
             }
+        }
+    }
+
+    /// A picture on its way has to arrive. After a rest of the computer or
+    /// trouble with the graphics card it may not, and nothing would ever be
+    /// drawn again.
+    fn watch(&mut self, crtc: crtc::Handle) {
+        let lit = self.real().and_then(|r| r.on(crtc));
+        if lit.is_none_or(|lit| std::mem::replace(&mut lit.watched, true)) {
+            return;
+        }
+        let timer = Timer::from_duration(LOST);
+        let set = self.events.insert_source(timer, move |_, (), state| {
+            let Some(lit) = state.real().and_then(|r| r.on(crtc)) else {
+                return TimeoutAction::Drop;
+            };
+            let Some(sent) = lit.sent else {
+                lit.watched = false;
+                return TimeoutAction::Drop;
+            };
+            let left = LOST.saturating_sub(sent.elapsed());
+            if !left.is_zero() {
+                return TimeoutAction::ToDuration(left);
+            }
+            tracing::warn!("{}: a picture never came", lit.output.name());
+            lit.forget();
+            lit.watched = false;
+            state.dirty = true;
+            TimeoutAction::Drop
+        });
+        if set.is_err()
+            && let Some(lit) = self.real().and_then(|r| r.on(crtc))
+        {
+            lit.watched = false;
         }
     }
 
@@ -155,6 +203,7 @@ impl State {
         let Some(lit) = self.real().and_then(|r| r.on(crtc)) else {
             return;
         };
+        lit.sent = None;
         let beat = beat(&lit.output);
         let early = lit.last.map(|last| beat.saturating_sub(last.elapsed()));
         // Screens that are none, as in a virtual machine, know no rhythm

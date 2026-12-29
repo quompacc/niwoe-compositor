@@ -10,8 +10,8 @@ mod ext;
 mod wlr;
 
 use std::error::Error;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use smithay::backend::allocator::Fourcc;
@@ -93,6 +93,10 @@ pub struct Capture {
     texture: Option<GlesTexture>,
     sessions: Vec<Session>,
     last_session: u64,
+    /// Programs that copy the screen on their own (`wlr.rs`).
+    recorders: Vec<Weak<wlr::Watch>>,
+    /// The numbers of what the shell knows to be shared.
+    told: Vec<u64>,
     copies: ImageCopyCaptureState,
     screens: OutputCaptureSourceState,
     windows: ToplevelCaptureSourceState,
@@ -108,6 +112,8 @@ impl Capture {
             texture: None,
             sessions: Vec::new(),
             last_session: 0,
+            recorders: Vec::new(),
+            told: Vec::new(),
             copies: ImageCopyCaptureState::new_with_filter::<State, _>(display, is_trusted),
             screens: OutputCaptureSourceState::new_with_filter::<State, _>(display, is_trusted),
             windows: ToplevelCaptureSourceState::new_with_filter::<State, _>(display, is_trusted),
@@ -117,7 +123,7 @@ impl Capture {
 }
 
 /// Marks the view of a copy.
-const COPY: u64 = 1 << 63;
+pub const COPY: u64 = 1 << 63;
 
 impl State {
     /// The screen something is on.
@@ -299,8 +305,14 @@ impl State {
     pub fn check_capture(&mut self) {
         self.capture.waiting.retain(|w| w.who.is_there());
         self.check_sessions();
-        if self.capture.sessions.is_empty() && self.capture.waiting.is_empty() {
-            self.capture.texture = None;
+        let shared: Vec<_> = self.shared().map(|s| s.number).collect();
+        if shared != self.capture.told {
+            self.capture.told = shared;
+            self.ipc.stale = true;
+        }
+        let over = self.capture.sessions.is_empty() && self.capture.waiting.is_empty();
+        if over && self.capture.texture.take().is_some() {
+            self.glass.forget_copies();
         }
     }
 }

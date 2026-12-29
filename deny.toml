@@ -1,0 +1,39 @@
+# cargo-deny: cargo deny check
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, no fix; pulled in by fontdue (checked 2026-12-29)" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Smithay hat keine neue Ausgabe; der Stand steht fest in Cargo.toml.
+allow-git = ["https://github.com/Smithay/smithay"]
+
+[licenses]
+# Genau die Lizenzen, die der aktuelle Abhängigkeitsbaum nutzt.
+allow = [
+    "GPL-3.0-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "0BSD",
+]

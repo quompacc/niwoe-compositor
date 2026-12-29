@@ -6,8 +6,8 @@
 //! lock screen has drawn, so nothing flashes, but a moment at most. The
 //! program hears "locked" once a picture without them is out.
 //!
-//! Only the lock screen itself can unlock. If it dies the session stays
-//! locked, and a new lock screen may take over.
+//! Only the lock screen itself can unlock. If it dies, even before it was
+//! there, the session stays locked and a new lock screen is started.
 
 use std::time::Duration;
 
@@ -34,6 +34,9 @@ use crate::state::State;
 
 /// How long the lock screen may take to draw before the windows go anyway.
 const PATIENCE: Duration = Duration::from_secs(1);
+const LOCK_SCREEN: &str = "niwoe-lock";
+const CALLS: u32 = 5;
+const AGAIN: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Lock {
@@ -45,6 +48,8 @@ pub struct Lock {
     asked: Option<SessionLocker>,
     /// The lock of the program that asked last.
     owner: Option<ExtSessionLockV1>,
+    /// How often a new lock screen was started for one that died.
+    calls: u32,
     /// One for every screen.
     surfaces: Vec<(Output, LockSurface)>,
 }
@@ -166,6 +171,7 @@ impl State {
         self.cursor = CursorImageStatus::default_named();
         self.show_cursor();
         self.come_back();
+        self.beat_unseen();
     }
 
     /// Keys and pointer go to whom they belong now.
@@ -176,15 +182,34 @@ impl State {
         }
     }
 
-    /// The program that asked is gone before it was told "locked". What was
-    /// locked before stays so.
+    /// The program that asked is gone before it was told "locked". Whoever
+    /// wanted the lock may have left already, so it holds all the same.
     fn give_up_lock(&mut self) {
-        let locked = self.lock.locked;
+        tracing::warn!("the lock screen went before it was there, the session is locked");
         self.lock = Lock {
-            locked,
+            locked: true,
+            calls: self.lock.calls,
             ..Lock::default()
         };
         self.come_back();
+        self.call_lock_screen();
+    }
+
+    /// Without a lock screen nobody could unlock: start one, a few times.
+    fn call_lock_screen(&mut self) {
+        let timer = Timer::from_duration(PATIENCE);
+        let _ = self.events.insert_source(timer, |_, (), state| {
+            if !state.lock.is_closed() || state.lock.is_owned() {
+                return TimeoutAction::Drop;
+            }
+            if state.lock.calls >= CALLS {
+                tracing::error!("no lock screen comes up; another console still works");
+                return TimeoutAction::Drop;
+            }
+            state.lock.calls += 1;
+            state.spawn(LOCK_SCREEN);
+            TimeoutAction::ToDuration(AGAIN)
+        });
     }
 
     /// After every round of events: is the lock screen still there?
@@ -197,6 +222,7 @@ impl State {
         if self.lock.surfaces.len() < before {
             if self.lock.surfaces.is_empty() {
                 tracing::warn!("the lock screen is gone, the session stays locked");
+                self.call_lock_screen();
             }
             self.come_back();
         }

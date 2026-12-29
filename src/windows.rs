@@ -4,12 +4,12 @@ use smithay::backend::renderer::element::Id as ElementId;
 use smithay::desktop::{PopupManager, Window, layer_map_for_output};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as Xdg;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{IsAlive, SERIAL_COUNTER, Size};
+use smithay::utils::{IsAlive, Logical, Rectangle, SERIAL_COUNTER, Size};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData};
 
-use crate::desk::{Edges, Id, Mode};
+use crate::desk::{Edges, Id, Mode, Rect};
 use crate::glass::is_silent_glass;
 use crate::monitors::tell_scale;
 use crate::state::{Held, State};
@@ -37,6 +37,8 @@ pub struct Known {
     /// The lines round it, known again in the next picture.
     pub lines: [ElementId; 4],
     pub shadow: ElementId,
+    /// Its size, where it begins, and its smallest size, as drawn last.
+    drawn: Option<(Rectangle<i32, Logical>, Size<i32, Logical>)>,
 }
 
 impl Known {
@@ -83,16 +85,23 @@ impl State {
             told: None,
             lines: std::array::from_fn(|_| ElementId::new()),
             shadow: ElementId::new(),
+            drawn: None,
         };
         self.windows.insert(self.last_id, known);
     }
 
     pub fn remove(&mut self, id: Id) {
         if let Some(known) = self.windows.remove(&id) {
-            self.space.unmap_elem(&known.window);
-            if let Some(listed) = &known.listed {
-                self.capture.list.remove_toplevel(listed);
-            }
+            self.take_away(id, &known);
+        }
+        self.arrange();
+    }
+
+    /// It is no longer on the desk, nor in any list.
+    fn take_away(&mut self, id: Id, known: &Known) {
+        self.space.unmap_elem(&known.window);
+        if let Some(listed) = &known.listed {
+            self.capture.list.remove_toplevel(listed);
         }
         let holds = match &self.held {
             Some(Held::Window(held)) => held.id == id,
@@ -103,6 +112,17 @@ impl State {
             self.held = None;
         }
         self.desk.close(id);
+    }
+
+    /// The program hides its window, but keeps it for later. It starts over
+    /// then, and only then is told a size.
+    fn hide(&mut self, id: Id) {
+        if let Some(mut known) = self.windows.remove(&id) {
+            self.take_away(id, &known);
+            (known.placed, known.listed, known.told) = (false, None, None);
+            known.drawn = None;
+            self.windows.insert(id, known);
+        }
         self.arrange();
     }
 
@@ -117,6 +137,9 @@ impl State {
             let data = states.data_map.get::<XdgToplevelSurfaceData>();
             data.and_then(|d| d.lock().ok().map(|d| d.initial_configure_sent))
         });
+        if configured == Some(false) && known.placed {
+            return self.hide(id);
+        }
         if configured == Some(false) {
             // It chooses its own size, but not more than there is room for
             let screen = self.desk.places()[self.desk.here()].screen;
@@ -126,7 +149,8 @@ impl State {
             top.send_configure();
             return;
         }
-        let size = known.window.geometry().size;
+        let geometry = known.window.geometry();
+        let size = geometry.size;
         if size.w <= 0 || size.h <= 0 {
             return;
         }
@@ -135,6 +159,8 @@ impl State {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
             cached.current().min_size
         });
+        let drawn = Some((geometry, least));
+        let mut news = known.drawn != drawn;
         if !known.placed {
             let parent = top.parent().and_then(|p| self.id_of(&p));
             self.desk.open(id, taken, parent);
@@ -156,10 +182,37 @@ impl State {
             let asked = top.with_pending_state(|state| state.size);
             if answered == asked && asked.is_some_and(|a| a != size) {
                 self.desk.took(id, taken);
+                news = true;
             }
         }
-        self.desk.set_least(id, (least.w.into(), least.h.into()));
-        self.arrange();
+        // Most pictures change nothing about where it is
+        if news {
+            if let Some(known) = self.windows.get_mut(&id) {
+                known.drawn = drawn;
+            }
+            self.desk.set_least(id, (least.w.into(), least.h.into()));
+            self.arrange();
+        }
+    }
+
+    /// A new picture of a window: only the screens that show it need one.
+    pub fn drawn(&mut self, id: Id) {
+        if self.previews.touch(id) {
+            self.dirty = true;
+        }
+        if self.asleep || self.lock.hides() || !self.desk.shown().any(|w| w.id == id) {
+            return self.beat_unseen();
+        }
+        let window = self.windows.get(&id).map(|k| k.window.clone());
+        let place = window.and_then(|w| self.space.element_bbox(&w));
+        let Some(place) = place else { return };
+        let place = place.to_f64();
+        let place = Rect::new(place.loc.x, place.loc.y, place.size.w, place.size.h);
+        for at in 0..self.monitors.len() {
+            if self.view(at).sees(&place) {
+                self.monitors[at].redraw = true;
+            }
+        }
     }
 
     /// Others may choose it now, under a name that says its number.
@@ -189,6 +242,7 @@ impl State {
     /// Give every window the place, size and state it has on the desk.
     pub fn arrange(&mut self) {
         self.dirty = true;
+        self.ipc.stale = true;
         let focus = self.desk.focus();
         let held = matches!(self.held, Some(Held::Edge(_)));
         let shown: Vec<_> = self
@@ -200,6 +254,9 @@ impl State {
             if !shown.iter().any(|(s, ..)| s == id) {
                 self.space.unmap_elem(&known.window);
             }
+        }
+        if self.windows.len() > shown.len() {
+            self.beat_unseen();
         }
         for (id, mode, place, rect) in shown {
             let Some(known) = self.windows.get_mut(&id) else {

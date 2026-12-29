@@ -233,6 +233,27 @@ impl Desk {
     }
 
     /// Wider or narrower with the keyboard.
+    /// Move a free window a little, as its program asked: it changed its
+    /// size and wants to stay around the same middle.
+    pub fn shift(&mut self, id: Id, dx: f64, dy: f64) {
+        let Some(win) = self.get(id).filter(|w| w.mode == Mode::Free) else {
+            return;
+        };
+        let (area, mut free, column) = (self.area(win.place), win.free, self.is_column(win));
+        if column || !dx.is_finite() || !dy.is_finite() {
+            return;
+        }
+        // Its title bar stays in reach
+        free.x = (free.x + dx).round().min(area.right() - free.w).max(area.x);
+        free.y = (free.y + dy)
+            .round()
+            .min(area.bottom() - free.h)
+            .max(area.y);
+        if let Some(win) = self.get_mut(id) {
+            win.free = free;
+        }
+    }
+
     pub fn widen(&mut self, id: Id, part: f64) {
         let Some(win) = self.get(id) else { return };
         let left = match win.mode {

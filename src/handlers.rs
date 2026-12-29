@@ -1,5 +1,7 @@
 //! What programs ask for, protocol by protocol.
 
+use std::time::Duration;
+
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
@@ -14,11 +16,12 @@ use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::{Client as WlClient, Resource};
 use smithay::utils::{Rectangle, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface,
+    CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
@@ -43,7 +46,11 @@ use smithay::wayland::xdg_activation::{
 };
 
 use crate::desk::{Edges, Mode};
+use crate::hold::root;
 use crate::state::{Client, State};
+
+/// So long after a click a program may still come forward.
+const TOKEN: Duration = Duration::from_secs(10);
 
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -61,7 +68,7 @@ impl CompositorHandler for State {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
-        self.dirty = true;
+        self.ipc.stale = true;
         self.popups.commit(surface);
         if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
             && !popup.is_initial_configure_sent()
@@ -71,18 +78,17 @@ impl CompositorHandler for State {
         if is_sync_subsurface(surface) {
             return;
         }
-        let mut root = surface.clone();
-        while let Some(parent) = get_parent(&root) {
-            root = parent;
-        }
+        let root = root(surface);
         if self.lock_committed(&root) {
             // It has no place to be found
         } else if let Some(id) = self.id_of(&root) {
-            self.previews.touch(id);
             self.committed(id);
+            self.drawn(id);
+            return;
         } else {
             self.layer_committed(&root);
         }
+        self.dirty = true;
     }
 }
 
@@ -104,6 +110,7 @@ impl XdgShellHandler for State {
     fn title_changed(&mut self, surface: ToplevelSurface) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.name_window(id);
+            self.ipc.stale = true;
         }
     }
 
@@ -133,7 +140,9 @@ impl XdgShellHandler for State {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _: WlSeat, serial: Serial) {
-        if let Some(id) = self.id_of(surface.wl_surface()) {
+        if self.is_pressed_on(&surface, serial)
+            && let Some(id) = self.id_of(surface.wl_surface())
+        {
             self.hold_window(id, serial);
         }
     }
@@ -152,7 +161,9 @@ impl XdgShellHandler for State {
             top: matches!(edge, E::Top | E::TopLeft | E::TopRight),
             bottom: matches!(edge, E::Bottom | E::BottomLeft | E::BottomRight),
         };
-        if let Some(id) = self.id_of(surface.wl_surface()) {
+        if self.is_pressed_on(&surface, serial)
+            && let Some(id) = self.id_of(surface.wl_surface())
+        {
             self.hold_edge(id, edges, serial);
         }
     }
@@ -186,6 +197,23 @@ impl XdgShellHandler for State {
 }
 
 impl State {
+    /// Whether the button this program was told of is still held. Else its
+    /// window would hang on the pointer, and any program could take the mouse.
+    fn is_pressed_on(&self, top: &ToplevelSurface, serial: Serial) -> bool {
+        let pointer = self.seat.get_pointer().filter(|p| p.has_grab(serial));
+        let start = pointer.and_then(|p| p.grab_start_data());
+        let on = start.and_then(|start| start.focus);
+        on.is_some_and(|(surface, _)| surface.id().same_client_as(&top.wl_surface().id()))
+    }
+
+    /// Whether the user works with this program, by mouse or keyboard.
+    fn is_in_use(&self, client: &ClientId) -> bool {
+        let keys = self.seat.get_keyboard().and_then(|k| k.current_focus());
+        let mouse = self.seat.get_pointer().and_then(|p| p.current_focus());
+        let mut both = keys.into_iter().chain(mouse);
+        both.any(|s| s.client().is_some_and(|c| c.id() == *client))
+    }
+
     fn set_bare(&mut self, top: &ToplevelSurface, bare: bool) {
         let id = self.id_of(top.wl_surface());
         if let Some(known) = id.and_then(|id| self.windows.get_mut(&id)) {
@@ -276,12 +304,32 @@ impl SeatHandler for State {
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
         self.focus_left = true;
+        self.ipc.stale = true;
     }
 }
 
 impl XdgActivationHandler for State {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.protocols.activation
+    }
+
+    /// A program may bring another one forward if the user works with it.
+    /// The number of the input alone proves nothing: anybody can make one up.
+    /// What runs outside a sandbox could do it by other ways as well.
+    fn token_created(&mut self, _: XdgActivationToken, data: XdgActivationTokenData) -> bool {
+        let fresh = |data: &XdgActivationTokenData| data.timestamp.elapsed() < TOKEN;
+        self.protocols
+            .activation
+            .retain_tokens(|_, data| fresh(data));
+        let Some(id) = data.client_id.filter(|_| data.serial.is_some()) else {
+            return false;
+        };
+        let client = self.display.backend_handle().get_client_data(id.clone());
+        let boxed = client.is_ok_and(|c| {
+            let c = c.downcast_arc::<Client>();
+            c.is_ok_and(|c| c.is_sandboxed())
+        });
+        !boxed || self.is_in_use(&id)
     }
 
     /// A program wants to come forward, such as the browser for a link.
@@ -292,8 +340,7 @@ impl XdgActivationHandler for State {
         surface: WlSurface,
     ) {
         // Only what the user just caused may take the focus
-        if data.serial.is_some()
-            && data.timestamp.elapsed().as_secs() < 10
+        if data.timestamp.elapsed() < TOKEN
             && let Some(id) = self.id_of(&surface)
         {
             self.desk.raise(id);
@@ -324,10 +371,7 @@ impl DmabufHandler for State {
 
 impl FractionalScaleHandler for State {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
-        let mut root = surface.clone();
-        while let Some(parent) = get_parent(&root) {
-            root = parent;
-        }
+        let root = root(&surface);
         let output = self.output(self.monitor_of_surface(&root));
         let scale = output.current_scale().fractional_scale();
         smithay::wayland::compositor::with_states(&surface, |states| {

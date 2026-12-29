@@ -9,10 +9,12 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use niri_ipc::{
-    Action, Cast, CastKind, CastTarget, Event, KeyboardLayouts, LogicalOutput, Mode, Output, Reply,
-    Request, Response, Timestamp, Window, WindowLayout, Workspace, WorkspaceReferenceArg as To,
+    Action, Cast, CastKind, CastTarget, Event, KeyboardLayouts, LogicalOutput, Mode, Output,
+    PositionChange, Reply, Request, Response, Timestamp, Window, WindowLayout, Workspace,
+    WorkspaceReferenceArg as To,
 };
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode as Readiness, PostAction};
@@ -36,6 +38,10 @@ const HIDDEN_ID: u64 = u32::MAX as u64;
 const STEP: u64 = 16;
 /// Nothing the shell asks is longer.
 const LONGEST: usize = 1 << 16;
+/// More at once nobody needs.
+const CONNECTIONS: usize = 64;
+/// Characters of a title the shell is told: longer than any bar shows.
+const TITLE: usize = 256;
 
 pub struct Ipc {
     path: PathBuf,
@@ -43,6 +49,10 @@ pub struct Ipc {
     followers: Vec<UnixStream>,
     /// What they heard last.
     told: [String; 4],
+    /// Something happened that may have changed it.
+    pub stale: bool,
+    /// Held by every connection, to count them.
+    count: Arc<()>,
 }
 
 impl Drop for Ipc {
@@ -71,6 +81,8 @@ impl Ipc {
             path,
             followers: Vec::new(),
             told: Default::default(),
+            stale: true,
+            count: Arc::new(()),
         })
     }
 
@@ -96,12 +108,14 @@ fn space_id(place: &Place, space: usize) -> u64 {
 
 impl State {
     fn take_in(&mut self, stream: UnixStream) {
-        if stream.set_nonblocking(true).is_err() {
+        if Arc::strong_count(&self.ipc.count) > CONNECTIONS || stream.set_nonblocking(true).is_err()
+        {
             return;
         }
-        let mut waiting = Vec::new();
+        let (mut waiting, counted) = (Vec::new(), self.ipc.count.clone());
         let source = Generic::new(stream, Interest::READ, Readiness::Level);
         let added = self.events.insert_source(source, move |_, stream, state| {
+            let _ = &counted;
             let mut part = [0u8; 4096];
             // SAFETY: the stream is neither closed nor replaced
             let stream = unsafe { stream.get_mut() };
@@ -130,12 +144,17 @@ impl State {
 
     /// Answer one line. Whether the connection stays.
     fn answer(&mut self, line: &[u8], stream: &mut UnixStream) -> bool {
+        self.ipc.stale = true;
         let request = match serde_json::from_slice::<Request>(line) {
             Ok(request) => request,
             Err(error) => {
                 let ours = serde_json::from_slice(line);
                 let done = match ours {
                     Ok(previews::Request::NiwoePreviews(wanted)) => self.show_previews(wanted),
+                    Ok(previews::Request::NiwoeKeys) => {
+                        let keys = serde_json::json!({ "Ok": crate::keys::listed() });
+                        return say(stream, &keys.to_string());
+                    }
                     Err(_) => Err(error.to_string()),
                 };
                 return say(stream, &json(&done.map(|()| Response::Handled)));
@@ -241,6 +260,18 @@ impl State {
                 self.stop_sharing(session_id)
                     .then_some(())
                     .ok_or_else(gone)?;
+            }
+            Action::FocusMonitor { output } => {
+                let at = self.monitor_named(&output).ok_or_else(gone)?;
+                self.desk.be_on(at);
+            }
+            Action::MoveFloatingWindow { id, x, y } => {
+                let id = id.or(self.desk.focus()).ok_or_else(gone)?;
+                let (PositionChange::AdjustFixed(x), PositionChange::AdjustFixed(y)) = (x, y)
+                else {
+                    return Err("a window only moves by so much".into());
+                };
+                self.desk.shift(id, x, y);
             }
             Action::PowerOffMonitors {} => self.sleep(),
             Action::PowerOnMonitors {} => self.wake(),
@@ -365,8 +396,8 @@ impl State {
                 let (title, app_id) = known.names();
                 Some(Window {
                     id: win.id,
-                    title,
-                    app_id,
+                    title: title.map(short),
+                    app_id: app_id.map(short),
                     pid: self.pid(known),
                     workspace_id: Some(if win.minimized {
                         HIDDEN_ID
@@ -393,12 +424,16 @@ impl State {
             .collect()
     }
 
-    /// What others get to see, by way of the desktop portal.
+    /// What others get to see.
     fn casts_told(&self) -> Vec<Cast> {
         let casts = self.shared().map(|shared| Cast {
             stream_id: shared.number,
             session_id: shared.number,
-            kind: CastKind::PipeWire,
+            kind: if shared.direct {
+                CastKind::WlrScreencopy
+            } else {
+                CastKind::PipeWire
+            },
             target: match shared.source {
                 Source::Screen(number) => {
                     let mut places = self.desk.places().iter();
@@ -475,9 +510,10 @@ impl State {
     /// Tell the shell what changed. Costs nothing while nobody listens.
     pub fn tell(&mut self) {
         // Moving a window would send every step of it
-        if self.ipc.followers.is_empty() || self.held.is_some() {
+        if self.ipc.followers.is_empty() || self.held.is_some() || !self.ipc.stale {
             return;
         }
+        self.ipc.stale = false;
         let now = [
             json(&self.workspaces_event()),
             json(&self.windows_event()),
@@ -490,6 +526,13 @@ impl State {
             self.ipc.followers.retain_mut(|f| say(f, &line));
         }
         self.ipc.told = now;
+    }
+}
+
+fn short(text: String) -> String {
+    match text.char_indices().nth(TITLE) {
+        Some((end, _)) => text[..end].to_owned(),
+        None => text,
     }
 }
 

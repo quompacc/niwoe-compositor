@@ -35,6 +35,11 @@ impl State {
 
     pub fn input<I: InputBackend>(&mut self, event: InputEvent<I>) {
         self.touched();
+        // The pointer passing over changes nothing the shell is told
+        self.ipc.stale |= !matches!(
+            event,
+            InputEvent::PointerMotion { .. } | InputEvent::PointerMotionAbsolute { .. }
+        );
         match event {
             InputEvent::Keyboard { event } => {
                 self.key(event.key_code(), event.state(), event.time());

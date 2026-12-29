@@ -228,3 +228,35 @@ fn only_a_free_window_lies_above_the_others() {
     // A dialog stays above the window that asked
     assert_eq!(lifted(&desk), [false, false, true]);
 }
+
+#[test]
+fn the_settings_choose_how_windows_stand_at_first() {
+    let mut desk = desk(2);
+    let free = rect(&desk, 1);
+    desk.arrange_all(true);
+    assert!(rect(&desk, 1).w < 1600.0 && rect(&desk, 1).h > 800.0);
+    // Everywhere, also where nobody was yet
+    desk.go_to(4);
+    desk.open(3, (500.0, 300.0), None);
+    assert!(rect(&desk, 3).h > 800.0);
+    desk.arrange_all(false);
+    desk.go_to(0);
+    assert_eq!(rect(&desk, 1), free);
+}
+
+#[test]
+fn a_program_can_shift_its_free_window_but_not_out_of_reach() {
+    let mut desk = desk(1);
+    let was = rect(&desk, 1);
+    desk.shift(1, -20.0, 10.5);
+    let now = rect(&desk, 1);
+    assert_eq!((now.x, now.w), (was.x - 20.0, was.w));
+    desk.shift(1, 9000.0, f64::NAN);
+    assert_eq!(rect(&desk, 1), now);
+    desk.shift(1, -9000.0, -9000.0);
+    assert!(rect(&desk, 1).x >= 0.0 && rect(&desk, 1).y >= 0.0);
+    desk.toggle_fill(1);
+    let full = rect(&desk, 1);
+    desk.shift(1, 50.0, 0.0);
+    assert_eq!(rect(&desk, 1), full);
+}

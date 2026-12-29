@@ -21,7 +21,8 @@ enum Hold {
     Inside,
 }
 
-fn root(surface: &WlSurface) -> WlSurface {
+/// The surface a part belongs to.
+pub fn root(surface: &WlSurface) -> WlSurface {
     let mut root = surface.clone();
     while let Some(parent) = get_parent(&root) {
         root = parent;
@@ -146,12 +147,13 @@ impl PointerConstraintsHandler for State {
         why: ConstraintRemove,
     ) {
         let hint = self.pointer_hint.take().filter(|(of, _)| of == surface);
-        let let_go = matches!(
-            why,
-            ConstraintRemove::Destroyed(PointerConstraint::Locked(_))
-        );
+        // Else the pointer is on its way out of the surface, and asking where
+        // it is would wait for itself for ever
+        let ConstraintRemove::Destroyed(PointerConstraint::Locked(_)) = why else {
+            return;
+        };
         let under = self.surface_at(pointer.current_location());
-        if let (true, Some((_, spot)), Some((there, origin))) = (let_go, hint, under)
+        if let (Some((_, spot)), Some((there, origin))) = (hint, under)
             && there == *surface
         {
             pointer.set_location(self.on_screen(origin + spot));
