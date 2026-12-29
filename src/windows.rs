@@ -24,6 +24,8 @@ pub struct Known {
     /// It lets the compositor decorate it. All others draw buttons of
     /// their own.
     pub bare: bool,
+    /// Asks to draw its frame, and then draws none.
+    pub frameless: bool,
     /// One of our programs, whose heads have the buttons.
     pub ours: bool,
     /// It is translucent all over.
@@ -38,6 +40,11 @@ pub struct Known {
 }
 
 impl Known {
+    /// Whether it needs our buttons.
+    pub fn wants_buttons(&self) -> bool {
+        self.frameless || (self.bare && !self.ours)
+    }
+
     pub fn toplevel(&self) -> &ToplevelSurface {
         // Only Wayland windows are ever added
         self.window.toplevel().expect("a Wayland window")
@@ -69,6 +76,7 @@ impl State {
             placed: false,
             pulled: Edges::default(),
             bare: false,
+            frameless: false,
             ours: false,
             glass: false,
             listed: None,
@@ -137,6 +145,7 @@ impl State {
             if let Some(known) = self.windows.get_mut(&id) {
                 known.placed = true;
                 known.ours = app.as_ref().is_some_and(|a| a.starts_with("org.niwoe."));
+                known.frameless = app.as_deref() == Some("kitty");
                 known.glass = app.is_some_and(|app| is_silent_glass(&app));
             }
             self.list_window(id);

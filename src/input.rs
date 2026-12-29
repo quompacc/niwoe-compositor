@@ -16,6 +16,7 @@ use crate::desk::{Edges, Id, Mode, SPACES};
 use crate::hud::{Button, Target};
 use crate::keys::{Command, command};
 use crate::state::{Held, Screen, State};
+use crate::windows::Known;
 
 pub const LEFT: u32 = 0x110;
 pub const RIGHT: u32 = 0x111;
@@ -173,7 +174,7 @@ impl State {
             return None;
         }
         let windows = &self.windows;
-        let bare = |id| windows.get(&id).is_some_and(|k| k.bare && !k.ours);
+        let bare = |id| windows.get(&id).is_some_and(Known::wants_buttons);
         self.hud.follow(&self.desk, at.x, at.y, bare)
     }
 
