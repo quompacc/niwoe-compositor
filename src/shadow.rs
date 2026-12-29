@@ -20,6 +20,8 @@ pub struct Cast {
     pub level: Elevation,
     /// From 0 to 1, where it is darkest.
     pub strength: f32,
+    /// See `Elevation::grain`.
+    pub grain: f32,
 }
 
 /// One shadow in the picture.
@@ -34,6 +36,7 @@ pub struct Shadow {
     drop: i32,
     blur: f32,
     strength: f32,
+    grain: f32,
     program: GlesPixelProgram,
 }
 
@@ -43,6 +46,7 @@ impl Shadows {
             UniformName::new("middle", UniformType::_2f),
             UniformName::new("reach", UniformType::_2f),
             UniformName::new("blur", UniformType::_1f),
+            UniformName::new("grain", UniformType::_1f),
         ];
         let program =
             renderer.compile_custom_pixel_shader(include_str!("shaders/shadow.frag"), &names);
@@ -64,7 +68,12 @@ impl Shadows {
         let (place, drop, blur) = reach(window, scale, cast.level);
         let mut look = DefaultHasher::new();
         (window.size.w, window.size.h, drop).hash(&mut look);
-        (blur.to_bits(), cast.strength.to_bits()).hash(&mut look);
+        (
+            blur.to_bits(),
+            cast.strength.to_bits(),
+            cast.grain.to_bits(),
+        )
+            .hash(&mut look);
         Some(Shadow {
             id: id.clone(),
             look: CommitCounter::from(look.finish() as usize),
@@ -73,6 +82,7 @@ impl Shadows {
             drop,
             blur,
             strength: cast.strength,
+            grain: cast.grain,
             program,
         })
     }
@@ -137,6 +147,7 @@ impl RenderElement<GlesRenderer> for Shadow {
             Uniform::new("middle", middle),
             Uniform::new("reach", half),
             Uniform::new("blur", self.blur),
+            Uniform::new("grain", self.grain),
         ];
         let size = Size::from((place.size.w, place.size.h));
         let (program, strength) = (&self.program, self.strength);

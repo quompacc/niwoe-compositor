@@ -157,8 +157,12 @@ impl Look {
         } else {
             Elevation::WINDOW_INACTIVE
         };
-        let strength = level.alpha(self.palette.is_light()) * part;
-        Some(Cast { level, strength })
+        let light = self.palette.is_light();
+        Some(Cast {
+            level,
+            strength: level.alpha(light) * part,
+            grain: Elevation::grain(light),
+        })
     }
 
     pub fn place(&self) -> [f32; 4] {

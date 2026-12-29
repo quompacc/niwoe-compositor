@@ -1,5 +1,6 @@
 // A soft shadow round a window: black, fading from inside its edge to
-// `blur` outside of it, as the shell draws it under its cards.
+// `blur` outside of it, as the shell draws it under its cards. The grain breaks
+// up the few steps a dark ground has left, which would show as rings.
 
 precision highp float;
 
@@ -9,10 +10,19 @@ uniform float alpha;
 uniform vec2 middle;
 uniform vec2 reach;
 uniform float blur;
+uniform float grain;
 varying vec2 v_coords;
+
+float speckle(vec2 at) {
+    vec3 p = fract(vec3(at.xyx) * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
 
 void main() {
     vec2 past = abs(v_coords * size - middle) - reach;
     float far = min(max(past.x, past.y), 0.0) + length(max(past, 0.0));
-    gl_FragColor = vec4(0.0, 0.0, 0.0, (1.0 - smoothstep(-blur, blur, far)) * alpha);
+    float dark = (1.0 - smoothstep(-blur, blur, far)) * alpha;
+    dark += (speckle(gl_FragCoord.xy) - 0.5) * min(grain, 2.0 * dark);
+    gl_FragColor = vec4(0.0, 0.0, 0.0, dark);
 }
