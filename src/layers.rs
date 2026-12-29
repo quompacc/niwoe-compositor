@@ -1,6 +1,9 @@
 //! The surfaces of the shell: its bar, menus, notifications, wallpaper.
 //! They lie before or behind the windows, and a bar keeps room for itself.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::{LayerSurface, WindowSurfaceType as Kind, layer_map_for_output};
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -60,12 +63,28 @@ fn is_shown(layer: &LayerSurface) -> bool {
     layer.bbox().size.w > 0
 }
 
+/// Whether the surface had a picture before this commit and has none now.
+fn went_away(surface: &WlSurface) -> bool {
+    #[derive(Default)]
+    struct HadPicture(AtomicBool);
+
+    let has = with_renderer_surface_state(surface, |state| state.buffer().is_some());
+    let has = has.unwrap_or_default();
+    with_states(surface, |states| {
+        let had = states
+            .data_map
+            .get_or_insert_threadsafe(HadPicture::default);
+        had.0.swap(has, Ordering::Relaxed) && !has
+    })
+}
+
 impl State {
     /// The shell drew something new, or wants another place.
     pub fn layer_committed(&mut self, surface: &WlSurface) {
         let Some(at) = self.layer_monitor(surface) else {
             return;
         };
+        let gone = went_away(surface);
         let mut map = layer_map_for_output(self.output(at));
         let Some(layer) = map.layer_for_surface(surface, Kind::TOPLEVEL).cloned() else {
             return;
@@ -78,7 +97,9 @@ impl State {
             let data = states.data_map.get::<LayerSurfaceData>();
             data.and_then(|d| d.lock().ok().map(|d| d.initial_configure_sent))
         });
-        if configured == Some(false) {
+        // A size is told when it asks to come back. Told now it would be that
+        // of no place at all, and the next picture would start out with it
+        if configured == Some(false) && !gone {
             layer.layer_surface().send_configure();
         }
         if zone != before {
