@@ -87,6 +87,7 @@ abgesteckt, rückt es ganz sichtbar auf den ersten und kehrt an seinen Platz zur
 - `capture/`: Bilder für andere. `mod.rs` macht die Kopie, einmal für beide Protokolle: `wlr.rs` für Bildschirmfoto und
   Aufnahme, `ext.rs` für die Freigabe. Wer zusieht, bekommt ein Bild, sobald sich etwas ändert, sonst nichts.
   Gesperrt zeigt der Bildschirm nur die Sperre, und Fenster werden nicht kopiert.
+  `private.rs`: Das Fenster des Passwortmanagers ist in jeder Kopie schwarz, auch sein kleines Bild über der Taskleiste.
 - `cursor.rs`: der Mauszeiger, wo ihn kein anderer Desktop zeichnet.
 - `ipc.rs`: spricht mit der Shell so wie niri; Unbekanntes wird abgelehnt.
 - `monitors.rs`, `desk/screens.rs`: mehrere Bildschirme.

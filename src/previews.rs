@@ -18,11 +18,13 @@ use smithay::backend::renderer::{Bind, Blit, ContextId, Offscreen, Texture, Text
 use smithay::desktop::layer_map_for_output;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 
+use crate::capture::cover;
 use crate::desk::Id;
 use crate::layers::is_shown;
 use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::State;
+use crate::windows::Known;
 
 /// More than any card has room for.
 const MOST: usize = 64;
@@ -63,6 +65,8 @@ struct Preview {
     asked: Asked,
     /// The window has drawn since.
     old: bool,
+    /// Not for copies of the screen, even when the window is gone.
+    private: bool,
     picture: Option<Picture>,
     /// For this place there was none, until the window draws again.
     failed: Option<Size<i32, Physical>>,
@@ -116,6 +120,10 @@ impl Previews {
             let size = texels(picture.texture.size());
             let at =
                 room.loc + Point::from(((room.size.w - size.w) / 2, (room.size.h - size.h) / 2));
+            if preview.private && view.is_copy() {
+                out.push(cover(Rectangle::new(at, size)));
+                continue;
+            }
             // Told in the units of the desk, shown to the pixel
             let told = size.to_f64().to_logical(view.scale);
             let told = Size::<i32, Logical>::from((told.w.ceil() as i32, told.h.ceil() as i32));
@@ -163,6 +171,7 @@ impl State {
             let known = known.map(|at| before.swap_remove(at));
             Preview {
                 old: known.as_ref().is_none_or(|p| p.old),
+                private: known.as_ref().is_some_and(|p| p.private),
                 failed: None,
                 picture: known.and_then(|p| p.picture),
                 asked,
@@ -181,7 +190,9 @@ impl State {
             return;
         };
         for at in 0..self.previews.shown.len() {
-            let preview = &self.previews.shown[at];
+            let preview = &mut self.previews.shown[at];
+            let known = self.windows.get(&preview.asked.id);
+            preview.private |= known.is_some_and(Known::is_private);
             let room = placed(preview.asked.part, card).size;
             let picture = preview.picture.as_ref();
             let tried = picture.map(|p| p.room).or(preview.failed);

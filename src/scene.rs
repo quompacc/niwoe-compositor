@@ -10,13 +10,14 @@ use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id as ElementId, Kind, render_elements};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::CommitCounter;
-use smithay::desktop::layer_map_for_output;
+use smithay::desktop::{PopupManager, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::utils::{Physical, Point, Rectangle};
 
 use smithay::wayland::shell::wlr_layer::Layer;
 
+use crate::capture::cover;
 use crate::desk::{Mode, Rect, drop_at};
 use crate::glass::{Pane, Under};
 use crate::hud::{bar_rect, chips_rect};
@@ -160,14 +161,27 @@ impl State {
                 out.extend(border(&known.lines, &real, view, color));
             }
             let glass = &self.glass;
-            glass.menus(renderer, root, geometry.loc, corner, view, out);
+            let hidden = view.is_copy() && known.is_private();
+            if hidden {
+                for (popup, offset) in PopupManager::popups_for_surface(root) {
+                    let (at, size) = ((at + offset).to_f64(), popup.geometry().size.to_f64());
+                    let menu = Rect::new(at.x, at.y, size.w, size.h);
+                    out.push(cover(pixels(&menu, view)));
+                }
+            } else {
+                glass.menus(renderer, root, geometry.loc, corner, view, out);
+            }
             // In front of the window, or its glass would blur it into the edges
             if let Some(cast) = cast {
                 let place = pixels(&real, view);
                 let shadow = self.shadows.round(&known.shadow, place, view.scale, cast);
                 out.extend(shadow.map(Piece::from));
             }
-            glass.surface(renderer, root, corner, view, whole, out);
+            if hidden {
+                out.push(cover(pixels(&real, view)));
+            } else {
+                glass.surface(renderer, root, corner, view, whole, out);
+            }
             if let Some(place) = place.take() {
                 out.push(flat(&self.drop_mark, &place, view, self.look.place()));
             }

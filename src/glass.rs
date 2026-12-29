@@ -28,7 +28,6 @@ use smithay::wayland::background_effect::{
 };
 use smithay::wayland::compositor::{RectangleKind, RegionAttributes, with_states};
 
-use crate::capture::COPY;
 use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::State;
@@ -172,7 +171,7 @@ impl Glass {
             )
         });
         let parts = asked.or_else(|| whole.map(|all| vec![all]))?;
-        if view.number & COPY != 0 && kept.borrow().textures.is_empty() {
+        if view.is_copy() && kept.borrow().textures.is_empty() {
             self.copies.borrow_mut().push(Rc::downgrade(&kept));
         }
         let parts = parts.iter().map(|r| placed(*r, at, view.scale)).collect();

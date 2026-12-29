@@ -7,6 +7,7 @@
 //! a copy of the screen shows the lock screen, and no window is copied.
 
 mod ext;
+mod private;
 mod wlr;
 
 use std::error::Error;
@@ -39,6 +40,9 @@ use crate::desk::Id;
 use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::{State, is_trusted};
+use crate::windows::Known;
+
+pub use private::cover;
 
 /// What copies are made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,9 +125,6 @@ impl Capture {
         }
     }
 }
-
-/// Marks the view of a copy.
-pub const COPY: u64 = 1 << 63;
 
 impl State {
     /// The screen something is on.
@@ -214,11 +215,14 @@ impl State {
         if !Rectangle::from_size(size).contains_rect(wanted.part) {
             return Err("it has another size by now".into());
         }
-        let mut view = self.view(self.monitor_shown(wanted.source).ok_or("it is gone")?);
-        // Or the screen would go on with the blur of the copy
-        view.number |= COPY;
+        let view = self.view(self.monitor_shown(wanted.source).ok_or("it is gone")?);
+        // Without this the screen would go on with the blur of the copy
+        let view = view.for_copy();
         let pieces = match wanted.source {
             Source::Screen(_) => self.screen_copied(&view, wanted.pointer),
+            Source::Window(id) if self.windows.get(&id).is_none_or(Known::is_private) => {
+                vec![cover(Rectangle::from_size(size))]
+            }
             Source::Window(id) => self.window_copied(&view, id, wanted.pointer),
         };
         let scale = view.scale;
@@ -268,7 +272,8 @@ impl State {
         out
     }
 
-    /// A window by itself, with its menus. Its glass shows the ground.
+    /// A window by itself, with its menus. Its glass shows the ground. Also
+    /// for our own small pictures, so it does not ask who may see it.
     pub fn window_copied(&mut self, view: &View, id: Id, pointer: bool) -> Vec<Piece> {
         let scale = view.scale;
         let mut out = Vec::new();
