@@ -78,6 +78,7 @@ impl CompositorHandler for State {
         if self.lock_committed(&root) {
             // It has no place to be found
         } else if let Some(id) = self.id_of(&root) {
+            self.previews.touch(id);
             self.committed(id);
         } else {
             self.layer_committed(&root);

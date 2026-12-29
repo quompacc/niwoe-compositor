@@ -6,8 +6,9 @@ use std::time::Duration;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{Id as ElementId, Kind, render_elements};
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::layer_map_for_output;
 use smithay::input::pointer::CursorImageStatus;
@@ -25,6 +26,7 @@ use crate::state::{Held, Screen, State};
 render_elements! {
     pub Piece<=GlesRenderer>;
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Small=TextureRenderElement<GlesTexture>,
     Image=MemoryRenderBufferRenderElement<GlesRenderer>,
     Flat=SolidColorRenderElement,
     Glass=Pane,
@@ -86,6 +88,7 @@ impl State {
         if self.lock.hides() {
             return self.lock_pieces(view, out);
         }
+        self.make_previews(view);
         let full = self.has_fullscreen(view.at);
         self.layer_pieces(Layer::Overlay, view, out);
         // Films and games lie over the bar

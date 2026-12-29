@@ -55,6 +55,7 @@ use crate::ipc::Ipc;
 use crate::lock::Lock;
 use crate::look::Look;
 use crate::monitors::Monitor;
+use crate::previews::Previews;
 use crate::real::Real;
 use crate::shadow::Shadows;
 use crate::windows::Known;
@@ -101,6 +102,7 @@ pub struct State {
     pub hud: Hud,
     pub glass: Glass,
     pub shadows: Shadows,
+    pub previews: Previews,
     pub held: Option<Held>,
     pub windows: HashMap<Id, Known>,
     pub last_id: Id,
@@ -252,6 +254,7 @@ impl State {
             hud: Hud::default(),
             glass,
             shadows,
+            previews: Previews::default(),
             held: None,
             windows: HashMap::new(),
             last_id: 0,

@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use smithay::backend::renderer::Renderer;
 use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::desktop::{LayerSurface, WindowSurfaceType as Kind, layer_map_for_output};
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
@@ -48,6 +49,7 @@ impl WlrLayerShellHandler for State {
             let mut map = layer_map_for_output(&monitor.output);
             let known = map.layers().find(is_it).cloned();
             if let Some(layer) = known {
+                self.previews.leave(layer.namespace());
                 map.unmap_layer(&layer);
             }
         }
@@ -59,7 +61,7 @@ impl WlrLayerShellHandler for State {
 }
 
 /// Whether it has shown something; before that it takes no keys.
-fn is_shown(layer: &LayerSurface) -> bool {
+pub fn is_shown(layer: &LayerSurface) -> bool {
     layer.bbox().size.w > 0
 }
 
@@ -211,12 +213,20 @@ impl State {
     pub fn layer_pieces(&mut self, layer: Layer, view: &View, out: &mut Vec<Piece>) {
         let map = layer_map_for_output(&self.monitors[view.at].output);
         let renderer = self.screen.renderer();
+        let context = renderer.context_id();
+        let line = self.look.line(false);
         for one in map.layers_on(layer).rev() {
             let Some(place) = map.layer_geometry(one) else {
                 continue;
             };
             let at = place.loc.to_physical_precise_round(view.scale);
             let (root, none) = (one.wl_surface(), Point::default());
+            if is_shown(one) {
+                let size = place.size.to_f64().to_physical(view.scale).to_i32_round();
+                let card = Rectangle::new(at, size);
+                self.previews
+                    .put(one.namespace(), card, &context, view, line, out);
+            }
             self.glass.menus(renderer, root, none, at, view, out);
             self.glass.surface(renderer, root, at, view, None, out);
         }

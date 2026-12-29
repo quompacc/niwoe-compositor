@@ -22,6 +22,7 @@ mod look;
 mod monitors;
 mod nested;
 mod paint;
+mod previews;
 mod probe;
 mod real;
 mod scene;

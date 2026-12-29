@@ -263,7 +263,7 @@ impl State {
     }
 
     /// A window by itself, with its menus. Its glass shows the ground.
-    fn window_copied(&mut self, view: &View, id: Id, pointer: bool) -> Vec<Piece> {
+    pub fn window_copied(&mut self, view: &View, id: Id, pointer: bool) -> Vec<Piece> {
         let scale = view.scale;
         let mut out = Vec::new();
         let Some(known) = self.windows.get(&id) else {

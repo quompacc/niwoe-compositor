@@ -20,6 +20,7 @@ use smithay::reexports::wayland_server::Resource;
 
 use crate::capture::Source;
 use crate::desk::{Place, SPACES, Win};
+use crate::previews;
 use crate::screen::turn_told;
 use crate::state::State;
 use crate::windows::Known;
@@ -131,7 +132,14 @@ impl State {
     fn answer(&mut self, line: &[u8], stream: &mut UnixStream) -> bool {
         let request = match serde_json::from_slice::<Request>(line) {
             Ok(request) => request,
-            Err(error) => return say(stream, &json(&Reply::Err(error.to_string()))),
+            Err(error) => {
+                let ours = serde_json::from_slice(line);
+                let done = match ours {
+                    Ok(previews::Request::NiwoePreviews(wanted)) => self.show_previews(wanted),
+                    Err(_) => Err(error.to_string()),
+                };
+                return say(stream, &json(&done.map(|()| Response::Handled)));
+            }
         };
         let reply = match request {
             Request::Version => Ok(Response::Version(env!("CARGO_PKG_VERSION").into())),
