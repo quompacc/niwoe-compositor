@@ -7,6 +7,7 @@ mod devices;
 mod draw;
 mod edid;
 mod screens;
+mod takeover;
 
 use std::error::Error;
 
@@ -53,7 +54,9 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn Error>> {
     tracing::info!("graphics card {}", card.display());
     let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
     let fd = DrmDeviceFd::new(DeviceFd::from(session.open(&card, flags)?));
-    let (drm, vblanks) = DrmDevice::new(fd.clone(), true)?;
+    // The screens stay on, see `takeover`
+    let (drm, vblanks) = DrmDevice::new(fd.clone(), false)?;
+    tracing::info!("graphics card open");
     let gbm = GbmDevice::new(fd.clone())?;
     // SAFETY: display and context are used on this thread only
     let renderer = unsafe {
@@ -61,6 +64,8 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn Error>> {
         let context = EGLContext::new_with_priority(&display, ContextPriority::High)?;
         GlesRenderer::new(context)?
     };
+
+    tracing::info!("ready to draw");
 
     let mut input =
         Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
@@ -107,6 +112,7 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn Error>> {
         }
     })?;
 
+    tracing::info!("looking for screens");
     state.scan_screens();
     let main = state.desk.places()[state.main_screen()].screen;
     let middle = (main.x + main.w / 2.0, main.y + main.h / 2.0);

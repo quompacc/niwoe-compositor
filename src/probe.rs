@@ -121,6 +121,7 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
             draw(state, state.monitor_named(name).unwrap_or(0), Some(file))?;
         }
         "list" => {
+            println!("{rest} pointer {:?}", state.cursor);
             for win in state.desk.shown() {
                 let r = state.desk.rect(win);
                 let known = state.windows.get(&win.id);

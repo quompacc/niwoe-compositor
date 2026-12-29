@@ -146,9 +146,10 @@ impl State {
             Some(_) => self.popup_at(at),
             None => self.popup_at(at).or_else(|| self.layer_at(at)),
         };
-        if focus.is_none() && !pointer.is_grabbed() {
-            self.cursor = CursorImageStatus::Named(self.own_cursor(target));
-            self.show_cursor();
+        let ours = focus.is_none() && !pointer.is_grabbed();
+        // Not every program says how the pointer looks on it
+        if focus.is_some() && pointer.current_focus().is_none() {
+            self.own_shape(CursorIcon::Default);
         }
         let event = MotionEvent {
             location: at,
@@ -157,6 +158,10 @@ impl State {
         };
         pointer.motion(self, focus, &event);
         pointer.frame(self);
+        // Only now: whoever is left behind resets it
+        if ours {
+            self.own_shape(self.own_cursor(target));
+        }
         self.let_hold();
         self.dirty = true;
     }

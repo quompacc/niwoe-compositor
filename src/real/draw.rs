@@ -168,6 +168,9 @@ impl State {
         let Some(lit) = self.real().and_then(|r| r.on(crtc)) else {
             return;
         };
+        if lit.last.is_none() {
+            tracing::info!("{}: first picture", lit.output.name());
+        }
         lit.last = Some(Instant::now());
         if let Err(error) = lit.compositor.frame_submitted() {
             tracing::warn!("{}: {error}", lit.output.name());

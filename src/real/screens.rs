@@ -15,6 +15,7 @@ use smithay::reexports::drm::control::{Device as _, Mode as DrmMode, ModeTypeFla
 
 use super::Real;
 use super::edid::About;
+use super::takeover::{clear_others, sender};
 use crate::state::{Screen, State};
 
 /// Tried in this order.
@@ -89,14 +90,21 @@ impl Real {
             .collect()
     }
 
-    /// Something that can send a picture to this screen, and is free.
+    /// Something that can send a picture to this screen, and is free: best
+    /// what sends to it already, then what sends to none.
     fn free_crtc(&self, connector: &connector::Info) -> Option<crtc::Handle> {
         let handles = self.drm.resource_handles().ok()?;
         let encoders = connector.encoders().iter();
         let encoders = encoders.filter_map(|e| self.drm.get_encoder(*e).ok());
+        let already = sender(&self.drm, connector);
+        let sends = |crtc: &crtc::Handle| {
+            let info = self.drm.get_crtc(*crtc);
+            info.is_ok_and(|info| info.mode().is_some())
+        };
         encoders
             .flat_map(|e| handles.filter_crtcs(e.possible_crtcs()))
-            .find(|crtc| self.lit.iter().all(|lit| lit.crtc != *crtc))
+            .filter(|crtc| self.lit.iter().all(|lit| lit.crtc != *crtc))
+            .min_by_key(|crtc| (Some(*crtc) != already, sends(crtc)))
     }
 
     fn light(
@@ -235,6 +243,11 @@ impl State {
             real.off = off.iter().map(Found::output).collect();
         }
         self.leave_dark(&found);
+        if let Some(real) = self.real().filter(|r| r.drm.is_atomic()) {
+            let wanted: Vec<_> = found.iter().map(|f| f.connector.handle()).collect();
+            let ours: Vec<_> = real.lit.iter().map(|lit| lit.crtc).collect();
+            clear_others(&mut real.drm, &wanted, &ours);
+        }
         for found in found {
             let known = |lit: &Lit| lit.output.name() == found.name;
             let kept = self.screen_kept(&found.name);
