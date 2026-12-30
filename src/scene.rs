@@ -274,6 +274,7 @@ impl State {
         self.spread_dirt();
         self.popups.cleanup();
         self.check_lock();
+        self.notice_under();
         self.check_awake();
         if std::mem::take(&mut self.focus_left) {
             self.end_hold();

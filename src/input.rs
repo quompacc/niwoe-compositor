@@ -15,6 +15,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 use crate::desk::{Edges, Id, Mode, SPACES};
 use crate::hud::{Button, Target};
 use crate::keys::{Command, command};
+use crate::layers::Found;
 use crate::state::{Held, Screen, State};
 use crate::windows::Known;
 
@@ -145,13 +146,7 @@ impl State {
         }
         // Buttons and edges belong to the compositor, not to the program
         let target = self.target(at);
-        let focus = match target {
-            _ if self.lock.is_closed() => self.lock_at(at),
-            _ if self.held.is_some() => None,
-            Some(Target::Window(_)) => self.surface_at(at),
-            Some(_) => self.popup_at(at),
-            None => self.popup_at(at).or_else(|| self.layer_at(at)),
-        };
+        let focus = self.heard_at(target, at);
         let ours = focus.is_none() && !pointer.is_grabbed();
         // Not every program says how the pointer looks on it
         if focus.is_some() && pointer.current_focus().is_none() {
@@ -170,6 +165,34 @@ impl State {
         }
         self.let_hold();
         self.dirty = true;
+    }
+
+    /// The surface that hears of the pointer at a point.
+    fn heard_at(&self, target: Option<Target>, at: Point<f64, Logical>) -> Option<Found> {
+        match target {
+            _ if self.lock.is_closed() => self.lock_at(at),
+            _ if self.held.is_some() => None,
+            Some(Target::Window(_)) => self.surface_at(at),
+            Some(_) => self.popup_at(at),
+            None => self.popup_at(at).or_else(|| self.layer_at(at)),
+        }
+    }
+
+    /// Something came or went under a pointer that rests: whoever is there
+    /// now hears of it, or the first press would reach nobody.
+    pub fn notice_under(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        if self.held.is_some() || self.hud.pressed.is_some() || pointer.is_grabbed() {
+            return;
+        }
+        let at = pointer.current_location();
+        let target = self.target(at);
+        let there = self.heard_at(target, at).map(|(surface, _)| surface);
+        if there != pointer.current_focus() {
+            self.pointer_to(at, InputTime::now());
+        }
     }
 
     fn target(&mut self, at: Point<f64, Logical>) -> Option<Target> {

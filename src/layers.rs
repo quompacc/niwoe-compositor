@@ -21,7 +21,7 @@ use crate::scene::Piece;
 use crate::state::State;
 
 /// A surface and where its corner is.
-type Found = (WlSurface, Point<f64, Logical>);
+pub type Found = (WlSurface, Point<f64, Logical>);
 
 impl WlrLayerShellHandler for State {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
