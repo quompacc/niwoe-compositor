@@ -28,7 +28,7 @@ niwoe-sys = { path = "../niwoe-shell-leiste/crates/niwoe-sys" }
 niwoe-tokens = { path = "../niwoe-shell-leiste/crates/niwoe-tokens" }
 niwoe-ui = { path = "../niwoe-shell-leiste/crates/niwoe-ui" }
 # What the shell and `niri msg` speak, in the version the shell uses.
-niri-ipc = "=26.4.0"
+niri-ipc = "=26.12.0"
 serde = "1"
 serde_json = "1"
 tiny-skia = "0.11"

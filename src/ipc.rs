@@ -217,7 +217,7 @@ impl State {
                 let id = id.or(self.desk.focus()).ok_or_else(gone)?;
                 self.desk.toggle_fullscreen(id);
             }
-            Action::FocusWorkspace { reference } => {
+            Action::FocusWorkspace { reference, .. } => {
                 let (place, space) = self.space_of(&reference).ok_or_else(gone)?;
                 self.on_layer = None;
                 self.desk.be_on(place);
@@ -330,6 +330,7 @@ impl State {
             is_custom_mode: false,
             vrr_supported: false,
             vrr_enabled: false,
+            max_bpc: None,
             logical: logical.map(|screen| LogicalOutput {
                 x: screen.x as i32,
                 y: screen.y as i32,
