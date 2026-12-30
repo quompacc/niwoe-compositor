@@ -62,6 +62,11 @@ use crate::shadow::Shadows;
 use crate::windows::Known;
 use crate::x11::X11;
 
+/// Bytes that may wait for a program that does not read. When they are full
+/// it is cut off. The usual 4096 are not enough for a second of a fast mouse:
+/// a program that was busy for so long was gone.
+const WAITING: usize = 1024 * 1024;
+
 /// Connections at once, of all programs and from one sandbox.
 const PROGRAMS: usize = 1000;
 const BOXED: usize = 100;
@@ -187,6 +192,7 @@ impl State {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let display: Display<Self> = Display::new()?;
         let dh = display.handle();
+        dh.set_default_max_buffer_size(WAITING);
 
         let mut dmabuf = DmabufState::new();
         let formats = screen.renderer().dmabuf_formats();
@@ -462,5 +468,100 @@ impl SecurityContextHandler for State {
 
 impl ClientData for Client {
     fn initialized(&self, _: ClientId) {}
-    fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+    fn disconnected(&self, _: ClientId, reason: DisconnectReason) {
+        // A program that ends looks the same as one that was cut off for not
+        // reading; one that broke the rules is worth a line.
+        if let DisconnectReason::ProtocolError(error) = reason {
+            tracing::warn!(
+                "a program was cut off: {} ({}, code {})",
+                error.message,
+                error.object_interface,
+                error.code
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+    use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+    use smithay::reexports::wayland_server::{
+        Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New,
+    };
+
+    struct Nothing;
+
+    impl GlobalDispatch<WlOutput, ()> for Nothing {
+        fn bind(
+            _: &mut Self,
+            _: &DisplayHandle,
+            _: &Client,
+            new: New<WlOutput>,
+            (): &(),
+            init: &mut DataInit<'_, Self>,
+        ) {
+            init.init(new, ());
+        }
+    }
+
+    impl Dispatch<WlOutput, ()> for Nothing {
+        fn request(
+            _: &mut Self,
+            _: &Client,
+            _: &WlOutput,
+            _: <WlOutput as smithay::reexports::wayland_server::Resource>::Request,
+            (): &(),
+            _: &DisplayHandle,
+            _: &mut DataInit<'_, Self>,
+        ) {
+        }
+    }
+
+    #[derive(Default)]
+    struct Gone(AtomicBool);
+
+    impl ClientData for Gone {
+        fn initialized(&self, _: ClientId) {}
+        fn disconnected(&self, _: ClientId, _: DisconnectReason) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether a program is still connected that asked what there is and
+    /// then reads nothing, while it is told `events` times.
+    fn stays(waiting: Option<usize>, events: usize) -> bool {
+        let mut display: Display<Nothing> = Display::new().unwrap();
+        if let Some(waiting) = waiting {
+            display.handle().set_default_max_buffer_size(waiting);
+        }
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let gone = Arc::new(Gone::default());
+        let mut dh = display.handle();
+        dh.insert_client(ours, gone.clone()).unwrap();
+        // wl_display.get_registry, as object 2
+        for word in [1u32, 12 << 16 | 1, 2] {
+            theirs.write_all(&word.to_ne_bytes()).unwrap();
+        }
+        display.dispatch_clients(&mut Nothing).unwrap();
+        for _ in 0..events {
+            dh.create_global::<Nothing, WlOutput, ()>(4, ());
+            // Every movement of the mouse is sent at once.
+            display.flush_clients().unwrap();
+        }
+        display.dispatch_clients(&mut Nothing).unwrap();
+        !gone.0.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn a_program_that_is_busy_for_a_while_is_not_cut_off() {
+        // As many as a mouse sends in some seconds.
+        assert!(stays(Some(super::WAITING), 5000));
+        assert!(!stays(None, 5000), "what the usual size does");
+    }
 }

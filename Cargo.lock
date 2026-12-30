@@ -937,6 +937,7 @@ dependencies = [
  "tiny-skia",
  "tracing",
  "tracing-subscriber",
+ "wayland-server",
 ]
 
 [[package]]
