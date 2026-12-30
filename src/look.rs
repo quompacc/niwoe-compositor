@@ -6,16 +6,13 @@
 use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
-use niwoe_tokens::{Color, Elevation, Palette, Spacing, Taskbar, corners};
+use niwoe_tokens::{Color, Elevation, Interaction, Palette, Spacing, Taskbar, corners};
 use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 
 use crate::shadow::Cast;
 use crate::state::State;
-
-/// Where a held window would go, over what lies there.
-const PLACE_ALPHA: u8 = 61;
 
 /// What the settings page shows as long as nothing is chosen.
 const REPEAT_DELAY: u32 = 600;
@@ -165,11 +162,9 @@ impl Look {
         })
     }
 
+    /// Where a held window would go, over what lies there.
     pub fn place(&self) -> [f32; 4] {
-        premultiplied(Color {
-            a: PLACE_ALPHA,
-            ..self.palette.accent
-        })
+        premultiplied(Interaction::DEFAULT.accent_idle(self.palette.accent))
     }
 }
 

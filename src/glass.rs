@@ -32,12 +32,9 @@ use crate::monitors::View;
 use crate::scene::Piece;
 use crate::state::State;
 
-// The values of the desktop so far, so that glass looks as it always did
-/// How often the picture is halved.
-const STEPS: usize = 3;
-const REACH: f32 = 3.0;
-const SATURATION: f32 = 1.5;
-const GRAIN: f32 = 0.02;
+/// As every glass of NIWOE looks.
+const BLUR: niwoe_tokens::Blur = niwoe_tokens::Blur::DEFAULT;
+const STEPS: usize = BLUR.steps;
 /// Pixels round the glass whose colour still reaches into it. Without them
 /// its edges would look smeared.
 const MARGIN: i32 = 64;
@@ -267,7 +264,10 @@ impl Programs {
         let area = Rectangle::from_size(Size::<i32, Physical>::from((size.w, size.h)));
         // Half a pixel of the smaller of the two
         let small = if up { from.size() } else { size };
-        let reach = [REACH * 0.5 / small.w as f32, REACH * 0.5 / small.h as f32];
+        let reach = [
+            BLUR.reach * 0.5 / small.w as f32,
+            BLUR.reach * 0.5 / small.h as f32,
+        ];
         let values = [
             Uniform::new("reach", reach),
             Uniform::new("up", if up { 1.0f32 } else { 0.0 }),
@@ -452,8 +452,8 @@ impl RenderElement<GlesRenderer> for Pane {
             return Ok(());
         }
         let values = [
-            Uniform::new("saturation", SATURATION),
-            Uniform::new("grain", GRAIN),
+            Uniform::new("saturation", BLUR.saturation),
+            Uniform::new("grain", BLUR.grain),
         ];
         let all = Rectangle::from_size(blurred.size().to_f64());
         let turn = frame.transformation().invert();

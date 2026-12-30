@@ -2,17 +2,20 @@
 //! programs that touch neither the desktop nor its input.
 //!
 //! One command per line: `spawn PROGRAM`, `wait MS`, `move X Y`,
-//! `press`/`release` (`right`), `super on|off`, `key CODE`, `shot FILE [SCREEN]`,
-//! `list`, `scale N`, `plug NAME WxH`, `unplug NAME`. Coordinates are logical pixels of the unturned screen, codes those of the kernel.
+//! `press`/`release` (`right`, `back`), `wheel STEPS`, `super on|off`,
+//! `key CODE`, `shot FILE [SCREEN]`, `list`, `scale N`, `plug NAME WxH`,
+//! `unplug NAME`. Coordinates are logical pixels of the unturned screen,
+//! codes those of the kernel.
 
 use std::time::{Duration, Instant};
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
-use smithay::backend::input::{ButtonState, InputTime, KeyState};
+use smithay::backend::input::{Axis, AxisSource, ButtonState, InputTime, KeyState};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
+use smithay::input::pointer::AxisFrame;
 use smithay::output::{Mode, Output, Scale};
 use smithay::reexports::calloop::EventLoop;
 use smithay::utils::{Rectangle, Transform};
@@ -24,6 +27,8 @@ type Fallible<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const SIZE: (i32, i32) = (1600, 900);
 const SUPER: u32 = 125;
+/// The mouse's own button for going back.
+const BACK: u32 = 0x113;
 
 fn renderer() -> Fallible<GlesRenderer> {
     let device = EGLDevice::enumerate()?.next().ok_or("no graphics device")?;
@@ -78,10 +83,17 @@ fn screen(name: &str, size: (i32, i32)) -> Output {
 
 fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
     let now = InputTime::now();
-    if matches!(word, "move" | "press" | "release" | "super" | "key") {
+    if matches!(
+        word,
+        "move" | "press" | "release" | "wheel" | "super" | "key"
+    ) {
         state.touched();
     }
-    let button = if rest == "right" { RIGHT } else { LEFT };
+    let button = match rest {
+        "right" => RIGHT,
+        "back" => BACK,
+        _ => LEFT,
+    };
     match word {
         "wait" => {}
         "spawn" => state.spawn(rest),
@@ -92,6 +104,17 @@ fn step(state: &mut State, word: &str, rest: &str) -> Fallible {
         }
         "press" => state.button(button, ButtonState::Pressed, now),
         "release" => state.button(button, ButtonState::Released, now),
+        // Steps of a wheel, down when more than none
+        "wheel" => {
+            let steps: i32 = rest.parse()?;
+            let frame = AxisFrame::new(now)
+                .source(AxisSource::Wheel)
+                .value(Axis::Vertical, f64::from(steps) * 15.0)
+                .v120(Axis::Vertical, steps * 120);
+            let pointer = state.seat.get_pointer().ok_or("no pointer")?;
+            pointer.axis(state, frame);
+            pointer.frame(state);
+        }
         "super" if rest == "on" => state.key((SUPER + 8).into(), KeyState::Pressed, now),
         "super" => state.key((SUPER + 8).into(), KeyState::Released, now),
         "key" => {
