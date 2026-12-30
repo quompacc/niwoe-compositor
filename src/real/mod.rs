@@ -133,14 +133,18 @@ pub fn run(programs: &[String]) -> Result<(), Box<dyn Error>> {
     for program in programs {
         state.spawn(program);
     }
-    event_loop.run(None, &mut state, |state| {
+    let ran = event_loop.run(None, &mut state, |state| {
         state.tidy();
         state.draw_screens();
         if state.dirty {
             state.signal.wakeup();
         }
         let _ = state.display.flush_clients();
-    })?;
+    });
+    if let Err(error) = ran {
+        tracing::error!("the desktop ends: {error}");
+        std::process::exit(1);
+    }
     // Hands off the screens: else they would be put back as they were before
     // us, which takes NVIDIA three seconds, and the login wants them next
     if let Some(real) = state.real() {

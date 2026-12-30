@@ -40,7 +40,8 @@ mod x11;
 const LOG: &str = "warn,niwoe_compositor=info,smithay::backend::drm::device::fd=error,\
     smithay::backend::drm::surface::atomic=error";
 
-/// Tells `niwoe-session` to try niri instead.
+/// Tells `niwoe-session` to try niri instead. Only while there was no desktop
+/// yet: niri would start without the lock screen that may have been up.
 const NO_DESKTOP: i32 = 3;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
