@@ -24,13 +24,12 @@ if [ ! -e "$heim/.config/niwoe/config.toml" ]; then
     } >"$heim/.config/niwoe/config.toml"
 fi
 
-# Wie bei der ersten echten Anmeldung (niwoe-session): die Vorlagen für niri und kitty. Aus der von
-# niri liest die Leiste die Kurzbefehle, die von kitty macht das Terminal zu Glas.
+# Wie bei der ersten echten Anmeldung (niwoe-session): die Vorlage für niri. Aus ihr
+# liest die Leiste die Kurzbefehle.
 vorlage() {
     [ -e "$heim/.config/$2" ] || { mkdir -p "$heim/.config/${2%/*}" && cp "$1" "$heim/.config/$2"; }
 }
 vorlage /etc/niwoe/niri/config.kdl niri/config.kdl
-vorlage /etc/niwoe/kitty/kitty.conf kitty/kitty.conf
 
 # Wer in der Probe was freigibt: siehe die beiden Dateien. Ohne das Paket xdg-desktop-portal-wlr gibt es
 # hier keine Bildschirmfreigabe, alles andere geht.
