@@ -1,12 +1,11 @@
-//! The look the user chose in the settings of NIWOE: colours, and whether
-//! things are square ("Kompakt") or round ("Schwebend"), and what else the
-//! settings say about keyboard, pointer and screens. Measures and
+//! The look the user chose in the settings of NIWOE: colours, and what else
+//! the settings say about keyboard, pointer and screens. Measures and
 //! drawing come from the crates all NIWOE programs share.
 
 use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
-use niwoe_tokens::{Color, Elevation, Interaction, Palette, Radius, Spacing, Taskbar, corners};
+use niwoe_tokens::{Color, Elevation, Interaction, Palette, Radius, Spacing};
 use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
@@ -52,8 +51,6 @@ pub struct Pointing {
 }
 
 pub struct Look {
-    /// "Kompakt" rather than "Schwebend".
-    square: bool,
     pub palette: Palette,
     /// Between windows side by side.
     pub gap: f64,
@@ -94,21 +91,13 @@ impl Look {
 
     fn new(config: NiwoeConfig) -> Self {
         let general = &config.general;
-        let square = general.layout.is_compact();
-        corners::set_square(square);
         let (style, _) = Style::load_with_font(&general.theme, general.access);
-        let gap = if square {
-            Taskbar::DEFAULT.window_gap
-        } else {
-            Spacing::DEFAULT.sm
-        };
         let input = config.input;
         let layout = known_layout(input.keyboard_layout);
         let variant = input.keyboard_variant.filter(|_| layout.is_some());
         Self {
-            square,
             palette: style.palette,
-            gap: gap.into(),
+            gap: Spacing::DEFAULT.sm.into(),
             cursor: config.cursor.clone().unwrap_or_default(),
             pointing: Pointing {
                 mouse_speed: input.mouse_speed,
@@ -134,7 +123,7 @@ impl Look {
 
     /// How round the corners of a window are.
     pub fn corner(&self) -> i32 {
-        corners::radius(Radius::DEFAULT.lg)
+        Radius::DEFAULT.lg
     }
 
     /// The line round a window.
@@ -146,13 +135,12 @@ impl Look {
         })
     }
 
-    /// The shadow of a window that lies free (`lifted`) or beside others. In
-    /// "Kompakt" those are too close together for one.
-    pub fn shadow(&self, lifted: bool, active: bool) -> Option<Cast> {
-        let level = match (lifted, self.square) {
-            (true, _) => Elevation::CARD,
-            (false, false) => Elevation::WINDOW,
-            (false, true) => return None,
+    /// The shadow of a window that lies free (`lifted`) or beside others.
+    pub fn shadow(&self, lifted: bool, active: bool) -> Cast {
+        let level = if lifted {
+            Elevation::CARD
+        } else {
+            Elevation::WINDOW
         };
         let part = if active {
             1.0
@@ -160,11 +148,11 @@ impl Look {
             Elevation::WINDOW_INACTIVE
         };
         let light = self.palette.is_light();
-        Some(Cast {
+        Cast {
             level,
             strength: level.alpha(light) * part,
             grain: Elevation::grain(light),
-        })
+        }
     }
 
     /// Where a held window would go, over what lies there.

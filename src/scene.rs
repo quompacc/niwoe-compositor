@@ -135,7 +135,7 @@ impl State {
             let active = focus == Some(win.id);
             let spread = !matches!(win.mode, Mode::Filled | Mode::Fullscreen);
             let cast = self.look.shadow(self.desk.is_lifted(win), active);
-            let cast = cast.filter(|_| spread);
+            let cast = spread.then_some(cast);
             let far = cast.map_or(1.0, |cast| cast.level.outer_extent().into());
             if !view.sees(&all.grown(far)) && !view.sees(&self.desk.rect(win).grown(far)) {
                 continue;
