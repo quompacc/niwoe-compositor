@@ -173,7 +173,7 @@ impl XdgShellHandler for State {
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        self.place(&surface, Mode::Free);
+        self.leave(&surface, Mode::Filled);
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, on: Option<WlOutput>) {
@@ -185,7 +185,7 @@ impl XdgShellHandler for State {
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        self.place(&surface, Mode::Free);
+        self.leave(&surface, Mode::Fullscreen);
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
@@ -231,6 +231,23 @@ impl State {
         self.arrange();
         // The protocol asks for an answer even when nothing changes
         if surface.is_initial_configure_sent() {
+            surface.send_configure();
+        }
+    }
+
+    /// The program no longer wants `mode`. GTK says so before every move,
+    /// whatever its window is: one at a side has to stay there until the
+    /// hand takes it, or it is held at the wrong place.
+    fn leave(&mut self, surface: &ToplevelSurface, mode: Mode) {
+        let id = self.id_of(surface.wl_surface());
+        let known = id.and_then(|id| Some((id, self.windows.get(&id)?)));
+        let has = known.is_some_and(|(id, known)| match known.placed {
+            true => self.desk.has_mode(id, mode),
+            false => known.wish == mode,
+        });
+        if has {
+            self.place(surface, Mode::Free);
+        } else if surface.is_initial_configure_sent() {
             surface.send_configure();
         }
     }

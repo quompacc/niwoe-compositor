@@ -261,3 +261,24 @@ fn a_program_can_shift_its_free_window_but_not_out_of_reach() {
     desk.shift(1, 50.0, 0.0);
     assert_eq!(rect(&desk, 1), full);
 }
+
+/// GTK says before every move that it wants no fullscreen. Whoever listens
+/// to it here measures the grip on a window that has already gone.
+#[test]
+fn a_window_taken_from_a_side_stays_under_the_pointer() {
+    for zone in [Zone::Left, Zone::Right, Zone::TopLeft, Zone::BottomRight] {
+        let mut desk = desk(1);
+        // It was dropped low, so its own place is far below
+        drag(&mut desk, 1, (700.0, 260.0), (700.0, 700.0));
+        desk.set_mode(1, Mode::Snapped(zone));
+        assert!(!desk.has_mode(1, Mode::Fullscreen) && !desk.has_mode(1, Mode::Filled));
+        let at = rect(&desk, 1);
+        let from = (at.x + 100.0, at.y + 15.0);
+        let mut held = desk.begin_move(1, from.0, from.1).unwrap();
+        let to = (from.0 + 40.0, from.1 + 60.0);
+        desk.move_to(&mut held, to.0, to.1);
+        let now = rect(&desk, 1);
+        assert_eq!((now.y, now.w), (to.1 - 15.0, 600.0), "{zone:?}");
+        assert!(now.x <= to.0 && to.0 < now.right(), "{zone:?}");
+    }
+}

@@ -365,6 +365,12 @@ impl Desk {
         }
     }
 
+    /// Whether a window has `mode` and so can leave it. At a side it stays,
+    /// whatever its program no longer wants.
+    pub fn has_mode(&self, id: Id, mode: Mode) -> bool {
+        self.get(id).is_some_and(|win| win.mode == mode)
+    }
+
     /// On every workspace of every screen, also of those still to come.
     pub fn arrange_all(&mut self, on: bool) {
         self.arranged = on;
