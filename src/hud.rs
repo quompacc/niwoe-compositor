@@ -6,7 +6,6 @@
 //! asks for the buttons. Programs that draw buttons of their own get none
 //! from here, or there would be two sets on each other.
 
-use niwoe_scene::draw;
 use niwoe_scene::kit::{self, Rect as Cell};
 use niwoe_scene::window;
 use niwoe_tokens::Palette;
@@ -195,24 +194,23 @@ fn draw_bar(p: Palette, face: BarFace) -> Picture {
         for (n, button) in BUTTONS.into_iter().enumerate() {
             let r = button_box(n);
             let hot = face.hot == Some(button);
-            if let Some(fill) = kit::state_fill(p, false, hot, hot && face.pressed) {
-                kit::round_fill(out, r, BAR.radius as f32, fill);
+            let touched = (hot, hot && face.pressed);
+            match button {
+                Button::Own(own) => window::paint(out, p, (own, r), face.filled, touched),
+                Button::Grip => grip(out, p, &r, touched),
             }
-            sign(out, p, button, &r, face.filled);
         }
     })
 }
 
-fn sign(out: &mut tiny_skia::PixmapMut, p: Palette, button: Button, r: &Cell, filled: bool) {
-    let Button::Own(button) = button else {
-        for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
-            let dot = Cell::new(r.x + r.w / 2.0 + dx - 1.0, r.middle() + dy - 1.0, 2.0, 2.0);
-            kit::round_fill(out, dot, 1.0, p.text_dim);
-        }
-        return;
-    };
-    let x = r.x + (r.w - BAR.icon as f32) / 2.0;
-    draw::symbol(out, button.symbol(filled), p.text, BAR.icon, x, r.middle());
+fn grip(out: &mut tiny_skia::PixmapMut, p: Palette, r: &Cell, (hot, pressed): (bool, bool)) {
+    if let Some(fill) = kit::state_fill(p, false, hot, pressed) {
+        kit::round_fill(out, *r, BAR.radius as f32, fill);
+    }
+    for (dx, dy) in [(-3.0, -3.0), (3.0, -3.0), (-3.0, 3.0), (3.0, 3.0)] {
+        let dot = Cell::new(r.x + r.w / 2.0 + dx - 1.0, r.middle() + dy - 1.0, 2.0, 2.0);
+        kit::round_fill(out, dot, 1.0, p.text_dim);
+    }
 }
 
 fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Picture {
@@ -220,12 +218,13 @@ fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Pictu
     Picture::new((w, h), scale, |out| {
         paint::ground(out, p, w, h);
         for n in 0..count {
-            let r = button_box(n);
-            if let Some(fill) = kit::state_fill(p, false, hot == Some(n), false) {
-                kit::round_fill(out, r, BAR.radius as f32, fill);
-            }
-            let x = r.x + (r.w - BAR.icon as f32) / 2.0;
-            draw::symbol(out, Symbol::Window, p.text, BAR.icon, x, r.middle());
+            window::disc(
+                out,
+                p,
+                Symbol::Window,
+                button_box(n),
+                (hot == Some(n), false),
+            );
         }
     })
 }

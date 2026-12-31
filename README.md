@@ -73,10 +73,9 @@ abgesteckt, rückt es ganz sichtbar auf den ersten und kehrt an seinen Platz zur
 - `screen.rs`: Skalierung, Drehung und „aus“. Die Einstellungsseite probiert Änderungen über `ipc.rs`; was man behält,
   steht in der Einstellungsdatei und gilt beim nächsten Start wieder. Aus ist der Bildschirm bis zur nächsten Eingabe,
   Programme zeichnen so lange nicht.
-- `glass.rs`, `shaders/`: Glas. Zeigt unscharf, was wirklich dahinter liegt, auch andere Fenster. Welche Fläche Glas
-  ist, sagt das Programm (`ext-background-effect-v1`); nur kitty sagt es nicht und steht dort in einer Liste.
-- `shadow.rs`: der Schatten um ein Fenster, mit den Werten der Shell. Liegt das Fenster in „Kompakt“ neben anderen, hat
-  es keinen.
+- `glass.rs`, `shaders/`: Glas hinter Leiste, Hub und Menüs. Zeigt unscharf, was wirklich dahinter liegt. Welche Fläche
+  Glas ist, sagt das Programm (`ext-background-effect-v1`). Fenster haben keins.
+- `shadow.rs`: der Schatten um ein Fenster, mit den Werten der Shell.
 - `awake.rs`: ein Film hält den Bildschirm wach, solange man ihn sieht. `lock.rs`: Sperre; stirbt der Sperrbildschirm,
   bleibt zu und er wird neu gestartet. `programs.rs`: startet Programme.
 - `real/`: Bildschirme und Eingabe ohne anderen Desktop. Kommt ein Bild nicht an (Standby, Grafikfehler), wird der
