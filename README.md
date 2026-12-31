@@ -9,7 +9,7 @@ in einem Fenster auf einem anderen Desktop.
 
 Als Paket `niwoe-compositor` neben niri. Es wird mit den Paketen der Leiste gebaut:
 
-    NIWOE_COMPOSITOR=../niwoe-compositor packaging/build.sh     # in niwoe-shell-leiste
+    NIWOE_COMPOSITOR=../niwoe-compositor packaging/arch/build.sh     # in niwoe-shell-leiste
 
 Ist es installiert, startet es als „NIWOE“; unten im Anmeldebildschirm wechselt ein Klick oder `←`/`→` zu „NIWOE mit
 niri“. Jeder Benutzer hat seine eigene Wahl. Die ISO aus `niwoe-os` bringt es mit. Beenden mit `Super+Umschalt+E`. Protokoll:
