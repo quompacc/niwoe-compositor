@@ -19,7 +19,7 @@ use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::capture::cover;
 use crate::desk::{Mode, Rect, drop_at};
-use crate::glass::{Pane, Under};
+use crate::glass::Pane;
 use crate::hud::{bar_rect, chips_rect};
 use crate::monitors::View;
 use crate::round::{Cut, Ring, Shape};
@@ -107,7 +107,7 @@ impl State {
 
         if let Some(rect) = chips_rect(&self.desk) {
             let chips = self.hud.chips(self.look.palette, &self.desk, view.scale);
-            chips.put(renderer, &rect, view, &self.glass, None, out);
+            chips.put(renderer, &rect, view, out);
         }
         let focus = self.desk.focus();
         // The place a held window would take lies right below that window
@@ -143,18 +143,11 @@ impl State {
             let geometry = known.window.geometry();
             let at_px = view.px((at - geometry.loc).to_f64());
             let root = known.toplevel().wl_surface();
-            let whole = known.glass.then_some(geometry);
             if self.hud.over == Some(win.id) {
                 let filled = win.mode == Mode::Filled;
                 let bar = self.hud.bar(self.look.palette, filled, view.scale);
                 let place = bar_rect(&self.desk.rect(win));
-                let under = Under {
-                    surface: root.clone(),
-                    at: at_px,
-                    whole,
-                };
-                let (glass, under) = (&self.glass, Some(&under));
-                bar.put(renderer, &place, view, glass, under, out);
+                bar.put(renderer, &place, view, out);
             }
             let size = geometry.size.to_f64();
             let real = Rect::new(at.x.into(), at.y.into(), size.w, size.h);
@@ -193,7 +186,7 @@ impl State {
             if hidden {
                 out.push(cover(pixels(&real, view)));
             } else {
-                glass.surface(renderer, root, at_px, view, whole, round, out);
+                glass.window(renderer, root, at_px, view, round, out);
             }
             if let Some(place) = place.take() {
                 out.push(flat(&self.drop_mark, &place, view, self.look.place()));

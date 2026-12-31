@@ -16,9 +16,6 @@ use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform}
 
 type Place = Rectangle<i32, Physical>;
 
-/// An area and a radius that cut nothing away.
-pub const EVERYWHERE: ([f32; 4], f32) = ([-1e5, -1e5, 1e5, 1e5], 0.0);
-
 /// A window on the screen and the radius of its corners, in pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct Shape {

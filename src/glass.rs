@@ -1,5 +1,5 @@
-//! Glass: what lies behind a bar, a menu or a window shows through it
-//! blurred. Programs say which part of them is glass
+//! Glass: what lies behind a bar or a menu shows through it blurred. A
+//! window never is. Programs say which part of them is glass
 //! (`ext-background-effect-v1`); the rest of the look is their own colour
 //! over it.
 
@@ -31,7 +31,7 @@ use smithay::wayland::background_effect::{
 use smithay::wayland::compositor::{RectangleKind, RegionAttributes, with_states};
 
 use crate::monitors::View;
-use crate::round::{self, Cut, Shape, edges};
+use crate::round::{self, Cut, Shape};
 use crate::scene::Piece;
 use crate::state::State;
 
@@ -41,13 +41,6 @@ const STEPS: usize = BLUR.steps;
 /// Pixels round the glass whose colour still reaches into it. Without them
 /// its edges would look smeared.
 const MARGIN: i32 = 64;
-
-/// Terminals that are translucent but do not say so.
-const SILENT: [&str; 1] = ["kitty"];
-
-pub fn is_silent_glass(app: &str) -> bool {
-    SILENT.contains(&app)
-}
 
 impl ExtBackgroundEffectHandler for State {}
 
@@ -100,81 +93,47 @@ impl Glass {
         for (popup, offset) in PopupManager::popups_for_surface(root) {
             let offset = (origin + offset - popup.geometry().loc).to_f64();
             let offset = offset.to_physical(view.scale).to_i32_round();
-            self.surface(
-                renderer,
-                popup.wl_surface(),
-                at + offset,
-                view,
-                None,
-                None,
-                out,
-            );
+            self.surface(renderer, popup.wl_surface(), at + offset, view, out);
         }
     }
 
-    /// A surface without its menus. `whole` is a part that is glass even if
-    /// the program does not say so. With a `shape` all of it is cut to that.
-    #[allow(clippy::too_many_arguments)]
+    /// A surface without its menus, and the glass behind it.
     pub fn surface(
         &self,
         renderer: &mut GlesRenderer,
         surface: &WlSurface,
         at: Point<i32, Physical>,
         view: &View,
-        whole: Option<Rectangle<i32, Logical>>,
-        shape: Option<Shape>,
         out: &mut Vec<Piece>,
     ) {
-        let kind = Kind::Unspecified;
-        let pieces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-            render_elements_from_surface_tree(renderer, surface, at, view.scale, 1.0, kind);
-        let shape = shape.zip(self.programs.as_ref());
+        let pieces = pieces(renderer, surface, at, view);
         // A closed menu keeps its region, but shows nothing
         if !pieces.is_empty() {
-            match shape {
-                Some((shape, programs)) => out.extend(
-                    pieces
-                        .into_iter()
-                        .map(|piece| Cut::new(piece, shape, programs.cut.clone()).into()),
-                ),
-                None => out.extend(pieces.into_iter().map(Piece::from)),
-            }
-            let pane = self.behind(surface, at, view, whole);
-            let shape = shape.map(|(shape, _)| shape);
-            out.extend(pane.map(|pane| Piece::from(pane.cut(shape))));
+            out.extend(pieces.into_iter().map(Piece::from));
+            out.extend(self.behind(surface, at, view).map(Piece::from));
         }
     }
 
-    /// The glass of a surface once more, only at `part`: a bar laid on a
-    /// window of glass takes the place of what is written there, and shows
-    /// what the window shows. Blurring the window itself would tint the bar
-    /// twice. `None` if the window is not glass there.
-    pub fn again(
+    /// A window without its menus, cut to its `shape`.
+    pub fn window(
         &self,
-        under: &Under,
-        view: &View,
-        id: Id,
-        part: Rectangle<i32, Physical>,
-    ) -> Option<Pane> {
-        let pane = self.behind(&under.surface, under.at, view, under.whole)?;
-        let covered = pane.parts.iter().any(|glass| glass.contains_rect(part));
-        covered.then(|| Pane {
-            id,
-            look: CommitCounter::default(),
-            shown: part,
-            parts: vec![part],
-            owner: false,
-            ..pane
-        })
-    }
-
-    fn behind(
-        &self,
+        renderer: &mut GlesRenderer,
         surface: &WlSurface,
         at: Point<i32, Physical>,
         view: &View,
-        whole: Option<Rectangle<i32, Logical>>,
-    ) -> Option<Pane> {
+        shape: Option<Shape>,
+        out: &mut Vec<Piece>,
+    ) {
+        let pieces = pieces(renderer, surface, at, view).into_iter();
+        match shape.zip(self.programs.as_ref()) {
+            Some((shape, programs)) => {
+                out.extend(pieces.map(|piece| Cut::new(piece, shape, programs.cut.clone()).into()));
+            }
+            None => out.extend(pieces.map(Piece::from)),
+        }
+    }
+
+    fn behind(&self, surface: &WlSurface, at: Point<i32, Physical>, view: &View) -> Option<Pane> {
         let (asked, kept) = with_states(surface, |states| {
             let mut cached = states
                 .cached_state
@@ -191,7 +150,7 @@ impl Glass {
                     .clone(),
             )
         });
-        let parts = asked.or_else(|| whole.map(|all| vec![all]))?;
+        let parts = asked?;
         if view.is_copy() && kept.borrow().textures.is_empty() {
             self.copies.borrow_mut().push(Rc::downgrade(&kept));
         }
@@ -205,7 +164,7 @@ impl Glass {
     }
 
     /// Glass at these places of the screen, its blur kept in `kept`.
-    pub fn pane(&self, id: Id, parts: Vec<Rectangle<i32, Physical>>, kept: Shared) -> Option<Pane> {
+    fn pane(&self, id: Id, parts: Vec<Rectangle<i32, Physical>>, kept: Shared) -> Option<Pane> {
         let programs = self.programs.clone()?;
         let around = parts
             .iter()
@@ -224,14 +183,22 @@ impl Glass {
             id,
             look: CommitCounter::from(look.finish() as usize),
             place,
-            shown: place,
             parts,
-            shape: None,
-            owner: true,
             kept,
             programs,
         })
     }
+}
+
+/// What a program drew on a surface and those on it.
+fn pieces(
+    renderer: &mut GlesRenderer,
+    surface: &WlSurface,
+    at: Point<i32, Physical>,
+    view: &View,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    let kind = Kind::Unspecified;
+    render_elements_from_surface_tree(renderer, surface, at, view.scale, 1.0, kind)
 }
 
 /// The rectangles of a region, without what was taken away again.
@@ -268,15 +235,13 @@ impl Programs {
         let glass = [
             UniformName::new("saturation", UniformType::_1f),
             UniformName::new("grain", UniformType::_1f),
-            UniformName::new("area", UniformType::_4f),
-            UniformName::new("corner", UniformType::_1f),
         ];
-        let source = round::with_corners(include_str!("shaders/glass.frag"));
         Ok(Self {
             cut: round::cutter(renderer)?,
             blur: renderer
                 .compile_custom_texture_shader(include_str!("shaders/blur.frag"), &blur)?,
-            glass: renderer.compile_custom_texture_shader(source, &glass)?,
+            glass: renderer
+                .compile_custom_texture_shader(include_str!("shaders/glass.frag"), &glass)?,
         })
     }
 
@@ -319,14 +284,6 @@ impl Programs {
     }
 }
 
-/// A window something is laid on.
-pub struct Under {
-    pub surface: WlSurface,
-    pub at: Point<i32, Physical>,
-    /// The part that is glass even if the program does not say so.
-    pub whole: Option<Rectangle<i32, Logical>>,
-}
-
 /// One piece of glass in the picture.
 #[derive(Debug)]
 pub struct Pane {
@@ -335,27 +292,21 @@ pub struct Pane {
     look: CommitCounter,
     /// The glass and its margin: what is blurred.
     place: Rectangle<i32, Physical>,
-    /// What it takes of the screen.
-    shown: Rectangle<i32, Physical>,
     /// The glass itself, on the screen.
     parts: Vec<Rectangle<i32, Physical>>,
-    /// The window it belongs to, if that has round corners.
-    shape: Option<Shape>,
-    /// It makes the blur; the others only show it once more.
-    owner: bool,
     kept: Shared,
     programs: Programs,
 }
 
-/// The blur of one glass, for all who show it.
-pub type Shared = Rc<RefCell<Kept>>;
+/// The blur of one glass.
+type Shared = Rc<RefCell<Kept>>;
 
 /// A surface may lie on two screens at once.
 type PerScreen = RefCell<HashMap<u64, Shared>>;
 
 /// Kept from picture to picture, as long as nothing behind it changes.
 #[derive(Debug, Default)]
-pub struct Kept {
+struct Kept {
     /// Large to small. The first one is the finished blur.
     textures: Vec<GlesTexture>,
 }
@@ -380,19 +331,6 @@ impl Kept {
 }
 
 impl Pane {
-    fn cut(self, shape: Option<Shape>) -> Self {
-        let mut look = DefaultHasher::new();
-        for r in &self.parts {
-            edges(*r).map(f32::to_bits).hash(&mut look);
-        }
-        shape.map(|s| s.corner.to_bits()).hash(&mut look);
-        Self {
-            look: CommitCounter::from(look.finish() as usize),
-            shape,
-            ..self
-        }
-    }
-
     /// The part of it on the screen.
     fn seen(&self, frame: &GlesFrame<'_, '_>) -> Option<Rectangle<i32, Physical>> {
         let screen = Rectangle::from_size(frame.output_size());
@@ -410,16 +348,16 @@ impl Element for Pane {
     }
 
     fn src(&self) -> Rectangle<f64, Buffer> {
-        let size = Size::<i32, Buffer>::from((self.shown.size.w, self.shown.size.h));
+        let size = Size::<i32, Buffer>::from((self.place.size.w, self.place.size.h));
         Rectangle::from_size(size.to_f64())
     }
 
     fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
-        self.shown
+        self.place
     }
 
     fn is_framebuffer_effect(&self) -> bool {
-        self.owner
+        true
     }
 }
 
@@ -494,25 +432,15 @@ impl RenderElement<GlesRenderer> for Pane {
         if fresh.is_empty() {
             return Ok(());
         }
-        let solid = match self.shape {
-            Some(shape) => shape.seen_from(seen.loc).uncut(&fresh),
-            None => fresh.clone(),
-        };
-        let (area, corner) = match self.shape {
-            Some(shape) => shape.in_memory(frame),
-            None => round::EVERYWHERE,
-        };
         let values = [
             Uniform::new("saturation", BLUR.saturation),
             Uniform::new("grain", BLUR.grain),
-            Uniform::new("area", area),
-            Uniform::new("corner", corner),
         ];
         let all = Rectangle::from_size(blurred.size().to_f64());
         let turn = frame.transformation().invert();
         let glass = Some(&self.programs.glass);
         frame.render_texture_from_to(
-            blurred, all, seen, &fresh, &solid, turn, 1.0, glass, &values,
+            blurred, all, seen, &fresh, &fresh, turn, 1.0, glass, &values,
         )
     }
 }

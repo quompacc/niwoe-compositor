@@ -10,7 +10,6 @@ use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData};
 
 use crate::desk::{Edges, Id, Mode, Rect};
-use crate::glass::is_silent_glass;
 use crate::monitors::tell_scale;
 use crate::state::{Held, State};
 
@@ -28,8 +27,6 @@ pub struct Known {
     pub frameless: bool,
     /// One of our programs, whose heads have the buttons.
     pub ours: bool,
-    /// It is translucent all over.
-    pub glass: bool,
     /// Its entry in the list others choose a window from.
     pub listed: Option<ForeignToplevelHandle>,
     /// The screen whose scale it was told.
@@ -80,7 +77,6 @@ impl State {
             bare: false,
             frameless: false,
             ours: false,
-            glass: false,
             listed: None,
             told: None,
             lines: std::array::from_fn(|_| ElementId::new()),
@@ -172,7 +168,6 @@ impl State {
                 known.placed = true;
                 known.ours = app.as_ref().is_some_and(|a| a.starts_with("org.niwoe."));
                 known.frameless = app.as_deref() == Some("kitty");
-                known.glass = app.is_some_and(|app| is_silent_glass(&app));
             }
             self.list_window(id);
         } else if self.held.is_none() {
