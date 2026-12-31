@@ -133,7 +133,7 @@ impl State {
             let corner = (at - begin).to_f64() + all.loc;
             let all = Rect::new(corner.x, corner.y, all.size.w, all.size.h);
             let active = focus == Some(win.id);
-            let spread = !matches!(win.mode, Mode::Filled | Mode::Fullscreen);
+            let spread = win.mode != Mode::Fullscreen;
             let cast = self.look.shadow(self.desk.is_lifted(win), active);
             let cast = spread.then_some(cast);
             let far = cast.map_or(1.0, |cast| cast.level.outer_extent().into());

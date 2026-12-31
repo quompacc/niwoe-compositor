@@ -109,7 +109,7 @@ fn a_window_taken_from_its_place_gets_its_size_back() {
     let mut desk = desk(1);
     let was = rect(&desk, 1);
     drag(&mut desk, 1, (800.0, 300.0), (800.0, 1.0));
-    assert_eq!(rect(&desk, 1), WHOLE);
+    assert_eq!(rect(&desk, 1), WHOLE.grown(-GAP));
     drag(&mut desk, 1, (1200.0, 5.0), (1200.0, 300.0));
     let now = rect(&desk, 1);
     assert_eq!((now.w, now.h), (was.w, was.h));
@@ -117,7 +117,7 @@ fn a_window_taken_from_its_place_gets_its_size_back() {
     // A click alone does not move it
     desk.toggle_fill(1);
     drag(&mut desk, 1, (800.0, 300.0), (802.0, 302.0));
-    assert_eq!(rect(&desk, 1), WHOLE);
+    assert_eq!(rect(&desk, 1), WHOLE.grown(-GAP));
     desk.toggle_fill(1);
     assert_eq!(rect(&desk, 1), now);
 }
@@ -168,7 +168,7 @@ fn keys_do_what_the_mouse_does() {
     desk.push(1, 1, 0);
     assert_eq!(rect(&desk, 1), free);
     desk.push(1, 0, -1);
-    assert_eq!(rect(&desk, 1), WHOLE);
+    assert_eq!(rect(&desk, 1), WHOLE.grown(-GAP));
 }
 
 #[test]
@@ -193,7 +193,8 @@ fn a_bar_keeps_its_room() {
     desk.set_screens(&[(String::new(), WHOLE, room)]);
     desk.open(1, (400.0, 300.0), None);
     desk.toggle_fill(1);
-    assert_eq!(rect(&desk, 1).h, 856.0);
+    // Maximised it keeps its distance, like the bar
+    assert_eq!(rect(&desk, 1), room.grown(-GAP));
     desk.toggle_fullscreen(1);
     assert_eq!(rect(&desk, 1).h, 900.0);
     desk.set_mode(1, Mode::Snapped(Zone::Left));

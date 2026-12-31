@@ -404,7 +404,7 @@ impl Desk {
     pub fn place_of(&self, place: usize, drop: Drop) -> Rect {
         let on = &self.places[place];
         match drop {
-            Drop::Fill => on.room,
+            Drop::Fill => self.area(place),
             Drop::Zone(zone) => {
                 let split = on.spaces[self.current].split;
                 zone.rect(&self.area(place), split, self.gap)
@@ -425,7 +425,7 @@ impl Desk {
         let area = self.area(win.place);
         match win.mode {
             Mode::Fullscreen => self.places[win.place].screen,
-            Mode::Filled => self.places[win.place].room,
+            Mode::Filled => area,
             Mode::Snapped(zone) => zone.rect(&area, self.space_of(win).split, self.gap),
             Mode::Free if self.is_column(win) => self.column(win, &area),
             Mode::Free => win.free,
@@ -452,7 +452,7 @@ impl Desk {
     pub fn at(&self, x: f64, y: f64) -> Option<(Id, Edges)> {
         self.shown().rev().find_map(|win| {
             let rect = self.rect(win);
-            // Nothing beyond the edges of a window that fills the screen
+            // A window that fills the desk is not pulled larger
             let edges = if matches!(win.mode, Mode::Filled | Mode::Fullscreen) {
                 Edges::default()
             } else {

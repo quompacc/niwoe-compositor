@@ -5,7 +5,7 @@
 use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
-use niwoe_tokens::{Color, Elevation, Interaction, Palette, Radius, Spacing};
+use niwoe_tokens::{Color, Elevation, Interaction, Palette, Radius, Taskbar};
 use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
@@ -97,7 +97,8 @@ impl Look {
         let variant = input.keyboard_variant.filter(|_| layout.is_some());
         Self {
             palette: style.palette,
-            gap: Spacing::DEFAULT.sm.into(),
+            // As far from the edge as the bar, so that both are in line
+            gap: Taskbar::DEFAULT.edge_gap.into(),
             cursor: config.cursor.clone().unwrap_or_default(),
             pointing: Pointing {
                 mouse_speed: input.mouse_speed,
