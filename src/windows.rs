@@ -17,6 +17,8 @@ pub struct Known {
     pub window: Window,
     /// The program has shown something and has a place on the desk.
     pub placed: bool,
+    /// How it asked to be shown before it had a place.
+    pub wish: Mode,
     /// The edges pulled last. The opposite ones stay where they are while
     /// the program is still drawing its new size.
     pub pulled: Edges,
@@ -73,6 +75,7 @@ impl State {
         let known = Known {
             window: Window::new_wayland_window(surface),
             placed: false,
+            wish: Mode::Free,
             pulled: Edges::default(),
             bare: false,
             frameless: false,
@@ -166,6 +169,8 @@ impl State {
             });
             if let Some(known) = self.windows.get_mut(&id) {
                 known.placed = true;
+                let wish = std::mem::replace(&mut known.wish, Mode::Free);
+                self.desk.set_mode(id, wish);
                 known.ours = app.as_ref().is_some_and(|a| a.starts_with("org.niwoe."));
                 known.frameless = app.as_deref() == Some("kitty");
             }

@@ -224,6 +224,9 @@ impl State {
     fn place(&mut self, surface: &ToplevelSurface, mode: Mode) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.desk.set_mode(id, mode);
+            if let Some(known) = self.windows.get_mut(&id).filter(|k| !k.placed) {
+                known.wish = mode;
+            }
         }
         self.arrange();
         // The protocol asks for an answer even when nothing changes
