@@ -110,7 +110,7 @@ fn a_window_taken_from_its_place_gets_its_size_back() {
     let was = rect(&desk, 1);
     drag(&mut desk, 1, (800.0, 300.0), (800.0, 1.0));
     assert_eq!(rect(&desk, 1), WHOLE.grown(-GAP));
-    drag(&mut desk, 1, (1200.0, 5.0), (1200.0, 300.0));
+    drag(&mut desk, 1, (1200.0, 20.0), (1200.0, 300.0));
     let now = rect(&desk, 1);
     assert_eq!((now.w, now.h), (was.w, was.h));
     assert!(now.contains(1200.0, 300.0), "under the pointer");
