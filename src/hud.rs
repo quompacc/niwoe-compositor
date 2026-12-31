@@ -100,8 +100,10 @@ pub fn chips_rect(desk: &Desk) -> Option<Rect> {
     let (w, h) = bar_size(count);
     let x = (room.x + (room.w - w) / 2.0).round();
     let y = room.bottom() - h;
-    // The taskbar of the shell shows them already
-    (count > 0 && room == on.screen).then(|| Rect::new(x, y, w, h))
+    // The taskbar of the shell shows them already, also when it is on another
+    // screen than the user is.
+    let bare = desk.places().iter().all(|p| p.room == p.screen);
+    (count > 0 && bare).then(|| Rect::new(x, y, w, h))
 }
 
 impl Hud {
@@ -226,4 +228,27 @@ fn draw_chips(p: Palette, count: usize, hot: Option<usize>, scale: f64) -> Pictu
             draw::symbol(out, Symbol::Window, p.text, BAR.icon, x, r.middle());
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bar_on_any_screen_shows_the_minimised_ones() {
+        let mut desk = Desk::new(1.0, 1.0);
+        let left = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let right = Rect::new(1600.0, 0.0, 1600.0, 900.0);
+        let with_bar = Rect::new(1600.0, 0.0, 1600.0, 860.0);
+        desk.set_screens(&[("a".into(), left, left), ("b".into(), right, right)]);
+        desk.open(1, (600.0, 400.0), None);
+        assert!(chips_rect(&desk).is_none());
+        desk.minimize(1);
+        assert!(chips_rect(&desk).is_some());
+        desk.set_screens(&[("a".into(), left, left), ("b".into(), right, with_bar)]);
+        for here in [0, 1] {
+            desk.be_on(here);
+            assert!(chips_rect(&desk).is_none());
+        }
+    }
 }
