@@ -27,6 +27,7 @@ mod previews;
 mod probe;
 mod programs;
 mod real;
+mod rest;
 mod round;
 mod scene;
 mod screen;
@@ -54,6 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     niwoe_sys::limits::many_files();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [word] if word == "rest" => Ok(rest::say(rest::REST)?),
+        [word] if word == "wake" => Ok(rest::say(rest::WAKE)?),
         [flag, script] if flag == "--probe" => probe::run(script),
         [flag, programs @ ..] if flag == "--session" => real::run(programs).map_err(|error| {
             tracing::error!("no desktop: {error}");

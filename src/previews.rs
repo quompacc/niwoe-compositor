@@ -33,10 +33,14 @@ const SPARE: usize = 16;
 
 /// What only our shell asks for, beside the words of niri.
 #[derive(Deserialize)]
+#[expect(clippy::enum_variant_names)] // The name says whose words they are
 pub enum Request {
     NiwoePreviews(Wanted),
     /// Which keys do what.
     NiwoeKeys,
+    /// The computer is about to sleep, and it is back (`rest.rs`).
+    NiwoeRest,
+    NiwoeWake,
 }
 
 #[derive(Deserialize)]

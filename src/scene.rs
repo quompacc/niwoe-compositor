@@ -209,6 +209,9 @@ impl State {
     /// The picture of a screen is made: programs may draw the next one. When
     /// it can be seen, `lock_shown` has to be told.
     pub fn shown(&mut self, at: usize) {
+        if self.resting {
+            return;
+        }
         self.lock_frames(at);
         if self.asleep {
             return;
@@ -256,12 +259,15 @@ impl State {
     /// Programs nobody sees may draw as well, but slowly: some wait for it
     /// and would hang, and could not even be closed.
     pub fn beat_unseen(&mut self) {
-        if std::mem::replace(&mut self.beating, true) {
+        if self.resting || std::mem::replace(&mut self.beating, true) {
             return;
         }
         let timer = Timer::from_duration(UNSEEN);
         let set = self.events.insert_source(timer, |_, (), state| {
             state.beating = false;
+            if state.resting {
+                return TimeoutAction::Drop;
+            }
             let all = state.asleep || state.lock.hides();
             let time = state.started.elapsed();
             for (id, known) in &state.windows {

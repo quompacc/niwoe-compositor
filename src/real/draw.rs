@@ -34,6 +34,9 @@ impl Real {
 
 impl State {
     pub(super) fn draw_screens(&mut self) {
+        if self.resting {
+            return;
+        }
         for at in 0..self.monitors.len() {
             if self.monitors[at].redraw {
                 self.draw_screen(at);

@@ -137,6 +137,10 @@ pub struct State {
     pub dirty: bool,
     /// The screens are off.
     pub asleep: bool,
+    /// The computer goes to sleep, see `rest.rs`.
+    pub resting: bool,
+    /// How often it did.
+    pub rests: u32,
     /// The key held down, if it does something again and again.
     pub repeating: Option<RegistrationToken>,
     /// Where a program that holds the pointer wants it afterwards.
@@ -293,6 +297,8 @@ impl State {
             drop_mark: ElementId::new(),
             dirty: true,
             asleep: false,
+            resting: false,
+            rests: 0,
             repeating: None,
             pointer_hint: None,
             focus_left: false,

@@ -155,6 +155,14 @@ impl State {
                         let keys = serde_json::json!({ "Ok": crate::keys::listed() });
                         return say(stream, &keys.to_string());
                     }
+                    Ok(previews::Request::NiwoeRest) => {
+                        self.fall_quiet();
+                        Ok(())
+                    }
+                    Ok(previews::Request::NiwoeWake) => {
+                        self.rested_enough();
+                        Ok(())
+                    }
                     Err(_) => Err(error.to_string()),
                 };
                 return say(stream, &json(&done.map(|()| Response::Handled)));
