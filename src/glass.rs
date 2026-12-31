@@ -9,7 +9,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::{Rc, Weak};
 
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
+use smithay::backend::renderer::element::surface::{
+    WaylandSurfaceRenderElement, render_elements_from_surface_tree,
+};
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement};
 use smithay::backend::renderer::gles::{
     GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName,
@@ -29,6 +31,7 @@ use smithay::wayland::background_effect::{
 use smithay::wayland::compositor::{RectangleKind, RegionAttributes, with_states};
 
 use crate::monitors::View;
+use crate::round::{self, Cut, Shape, edges};
 use crate::scene::Piece;
 use crate::state::State;
 
@@ -52,6 +55,7 @@ impl ExtBackgroundEffectHandler for State {}
 struct Programs {
     blur: GlesTexProgram,
     glass: GlesTexProgram,
+    cut: GlesTexProgram,
 }
 
 /// Makes the glass. Without its programs there is none, but all the rest.
@@ -96,12 +100,21 @@ impl Glass {
         for (popup, offset) in PopupManager::popups_for_surface(root) {
             let offset = (origin + offset - popup.geometry().loc).to_f64();
             let offset = offset.to_physical(view.scale).to_i32_round();
-            self.surface(renderer, popup.wl_surface(), at + offset, view, None, out);
+            self.surface(
+                renderer,
+                popup.wl_surface(),
+                at + offset,
+                view,
+                None,
+                None,
+                out,
+            );
         }
     }
 
     /// A surface without its menus. `whole` is a part that is glass even if
-    /// the program does not say so.
+    /// the program does not say so. With a `shape` all of it is cut to that.
+    #[allow(clippy::too_many_arguments)]
     pub fn surface(
         &self,
         renderer: &mut GlesRenderer,
@@ -109,15 +122,26 @@ impl Glass {
         at: Point<i32, Physical>,
         view: &View,
         whole: Option<Rectangle<i32, Logical>>,
+        shape: Option<Shape>,
         out: &mut Vec<Piece>,
     ) {
         let kind = Kind::Unspecified;
-        let pieces: Vec<Piece> =
+        let pieces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
             render_elements_from_surface_tree(renderer, surface, at, view.scale, 1.0, kind);
+        let shape = shape.zip(self.programs.as_ref());
         // A closed menu keeps its region, but shows nothing
         if !pieces.is_empty() {
-            out.extend(pieces);
-            out.extend(self.behind(surface, at, view, whole).map(Piece::from));
+            match shape {
+                Some((shape, programs)) => out.extend(
+                    pieces
+                        .into_iter()
+                        .map(|piece| Cut::new(piece, shape, programs.cut.clone()).into()),
+                ),
+                None => out.extend(pieces.into_iter().map(Piece::from)),
+            }
+            let pane = self.behind(surface, at, view, whole);
+            let shape = shape.map(|(shape, _)| shape);
+            out.extend(pane.map(|pane| Piece::from(pane.cut(shape))));
         }
     }
 
@@ -202,6 +226,7 @@ impl Glass {
             place,
             shown: place,
             parts,
+            shape: None,
             owner: true,
             kept,
             programs,
@@ -243,12 +268,15 @@ impl Programs {
         let glass = [
             UniformName::new("saturation", UniformType::_1f),
             UniformName::new("grain", UniformType::_1f),
+            UniformName::new("area", UniformType::_4f),
+            UniformName::new("corner", UniformType::_1f),
         ];
+        let source = round::with_corners(include_str!("shaders/glass.frag"));
         Ok(Self {
+            cut: round::cutter(renderer)?,
             blur: renderer
                 .compile_custom_texture_shader(include_str!("shaders/blur.frag"), &blur)?,
-            glass: renderer
-                .compile_custom_texture_shader(include_str!("shaders/glass.frag"), &glass)?,
+            glass: renderer.compile_custom_texture_shader(source, &glass)?,
         })
     }
 
@@ -311,6 +339,8 @@ pub struct Pane {
     shown: Rectangle<i32, Physical>,
     /// The glass itself, on the screen.
     parts: Vec<Rectangle<i32, Physical>>,
+    /// The window it belongs to, if that has round corners.
+    shape: Option<Shape>,
     /// It makes the blur; the others only show it once more.
     owner: bool,
     kept: Shared,
@@ -350,6 +380,19 @@ impl Kept {
 }
 
 impl Pane {
+    fn cut(self, shape: Option<Shape>) -> Self {
+        let mut look = DefaultHasher::new();
+        for r in &self.parts {
+            edges(*r).map(f32::to_bits).hash(&mut look);
+        }
+        shape.map(|s| s.corner.to_bits()).hash(&mut look);
+        Self {
+            look: CommitCounter::from(look.finish() as usize),
+            shape,
+            ..self
+        }
+    }
+
     /// The part of it on the screen.
     fn seen(&self, frame: &GlesFrame<'_, '_>) -> Option<Rectangle<i32, Physical>> {
         let screen = Rectangle::from_size(frame.output_size());
@@ -451,15 +494,25 @@ impl RenderElement<GlesRenderer> for Pane {
         if fresh.is_empty() {
             return Ok(());
         }
+        let solid = match self.shape {
+            Some(shape) => shape.seen_from(seen.loc).uncut(&fresh),
+            None => fresh.clone(),
+        };
+        let (area, corner) = match self.shape {
+            Some(shape) => shape.in_memory(frame),
+            None => round::EVERYWHERE,
+        };
         let values = [
             Uniform::new("saturation", BLUR.saturation),
             Uniform::new("grain", BLUR.grain),
+            Uniform::new("area", area),
+            Uniform::new("corner", corner),
         ];
         let all = Rectangle::from_size(blurred.size().to_f64());
         let turn = frame.transformation().invert();
         let glass = Some(&self.programs.glass);
         frame.render_texture_from_to(
-            blurred, all, seen, &fresh, &fresh, turn, 1.0, glass, &values,
+            blurred, all, seen, &fresh, &solid, turn, 1.0, glass, &values,
         )
     }
 }

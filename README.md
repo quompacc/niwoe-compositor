@@ -116,4 +116,4 @@ Branch: Die Shell spricht mit beiden dieselbe Sprache. Wo dieser Kompositor inst
 
 1. Bildschirm spiegeln; mehrere Grafikkarten; variable Bildrate.
 2. Eingabemethoden.
-3. Übersicht, Gesten, Bewegungen, runde Ecken.
+3. Übersicht, Gesten, Bewegungen.

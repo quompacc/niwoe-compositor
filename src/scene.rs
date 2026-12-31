@@ -22,6 +22,7 @@ use crate::desk::{Mode, Rect, drop_at};
 use crate::glass::{Pane, Under};
 use crate::hud::{bar_rect, chips_rect};
 use crate::monitors::View;
+use crate::round::{Cut, Ring, Shape};
 use crate::shadow::Shadow;
 use crate::state::{Held, Screen, State};
 
@@ -36,6 +37,8 @@ render_elements! {
     Flat=SolidColorRenderElement,
     Glass=Pane,
     Dark=Shadow,
+    Cut=Cut,
+    Line=Ring,
 }
 
 /// Where that is on the screen, in its pixels.
@@ -138,7 +141,7 @@ impl State {
                 continue;
             }
             let geometry = known.window.geometry();
-            let corner = view.px((at - geometry.loc).to_f64());
+            let at_px = view.px((at - geometry.loc).to_f64());
             let root = known.toplevel().wl_surface();
             let whole = known.glass.then_some(geometry);
             if self.hud.over == Some(win.id) {
@@ -147,7 +150,7 @@ impl State {
                 let place = bar_rect(&self.desk.rect(win));
                 let under = Under {
                     surface: root.clone(),
-                    at: corner,
+                    at: at_px,
                     whole,
                 };
                 let (glass, under) = (&self.glass, Some(&under));
@@ -155,10 +158,21 @@ impl State {
             }
             let size = geometry.size.to_f64();
             let real = Rect::new(at.x.into(), at.y.into(), size.w, size.h);
+            let corner = self.look.corner() as f32 * view.scale as f32;
+            let shape = Shape {
+                place: pixels(&real, view),
+                corner: if spread { corner } else { 0.0 },
+            };
+            let round = (shape.corner > 0.0).then_some(shape);
             // In front: some programs draw a shadow over the edge
             if spread {
                 let color = self.look.line(active);
-                out.extend(border(&known.lines, &real, view, color));
+                let outer = pixels(&real.grown(1.0), view);
+                let ring = round.and_then(|r| self.rings.round(&known.lines[0], r, outer, color));
+                match ring {
+                    Some(ring) => out.push(ring.into()),
+                    None => out.extend(border(&known.lines, &real, view, color)),
+                }
             }
             let glass = &self.glass;
             let hidden = view.is_copy() && known.is_private();
@@ -169,18 +183,17 @@ impl State {
                     out.push(cover(pixels(&menu, view)));
                 }
             } else {
-                glass.menus(renderer, root, geometry.loc, corner, view, out);
+                glass.menus(renderer, root, geometry.loc, at_px, view, out);
             }
             // In front of the window, or its glass would blur it into the edges
             if let Some(cast) = cast {
-                let place = pixels(&real, view);
-                let shadow = self.shadows.round(&known.shadow, place, view.scale, cast);
+                let shadow = self.shadows.round(&known.shadow, shape, view.scale, cast);
                 out.extend(shadow.map(Piece::from));
             }
             if hidden {
                 out.push(cover(pixels(&real, view)));
             } else {
-                glass.surface(renderer, root, corner, view, whole, out);
+                glass.surface(renderer, root, at_px, view, whole, round, out);
             }
             if let Some(place) = place.take() {
                 out.push(flat(&self.drop_mark, &place, view, self.look.place()));

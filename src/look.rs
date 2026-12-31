@@ -6,7 +6,7 @@
 use niwoe_config::{CursorConfig, NiwoeConfig, OutputEntry};
 use niwoe_scene::Style;
 use niwoe_sys::inotify::{self, Followed};
-use niwoe_tokens::{Color, Elevation, Interaction, Palette, Spacing, Taskbar, corners};
+use niwoe_tokens::{Color, Elevation, Interaction, Palette, Radius, Spacing, Taskbar, corners};
 use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
@@ -130,6 +130,11 @@ impl Look {
 
     pub fn ground(&self) -> [f32; 4] {
         premultiplied(self.palette.background)
+    }
+
+    /// How round the corners of a window are.
+    pub fn corner(&self) -> i32 {
+        corners::radius(Radius::DEFAULT.lg)
     }
 
     /// The line round a window.

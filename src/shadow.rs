@@ -11,6 +11,8 @@ use smithay::backend::renderer::utils::CommitCounter;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Size};
 
+use crate::round::{self, Shape};
+
 /// Draws the shadows. Without its program there are none, but all the rest.
 pub struct Shadows(Option<GlesPixelProgram>);
 
@@ -31,7 +33,7 @@ pub struct Shadow {
     /// Changes with its shape and its strength.
     look: CommitCounter,
     /// The window, and all the shadow may reach.
-    window: Rectangle<i32, Physical>,
+    window: Shape,
     place: Rectangle<i32, Physical>,
     drop: i32,
     blur: f32,
@@ -47,9 +49,11 @@ impl Shadows {
             UniformName::new("reach", UniformType::_2f),
             UniformName::new("blur", UniformType::_1f),
             UniformName::new("grain", UniformType::_1f),
+            UniformName::new("area", UniformType::_4f),
+            UniformName::new("corner", UniformType::_1f),
         ];
-        let program =
-            renderer.compile_custom_pixel_shader(include_str!("shaders/shadow.frag"), &names);
+        let source = round::with_corners(include_str!("shaders/shadow.frag"));
+        let program = renderer.compile_custom_pixel_shader(source, &names);
         if let Err(error) = &program {
             tracing::warn!("no shadows: {error}");
         }
@@ -57,19 +61,14 @@ impl Shadows {
     }
 
     /// Round a window at this place of a screen of this scale.
-    pub fn round(
-        &self,
-        id: &Id,
-        window: Rectangle<i32, Physical>,
-        scale: f64,
-        cast: Cast,
-    ) -> Option<Shadow> {
+    pub fn round(&self, id: &Id, window: Shape, scale: f64, cast: Cast) -> Option<Shadow> {
         let program = self.0.clone()?;
-        let (place, drop, blur) = reach(window, scale, cast.level);
+        let (place, drop, blur) = reach(window.place, scale, cast.level);
         let mut look = DefaultHasher::new();
-        (window.size.w, window.size.h, drop).hash(&mut look);
+        (window.place.size.w, window.place.size.h, drop).hash(&mut look);
         (
             blur.to_bits(),
+            window.corner.to_bits(),
             cast.strength.to_bits(),
             cast.grain.to_bits(),
         )
@@ -133,8 +132,9 @@ impl RenderElement<GlesRenderer> for Shadow {
         _: &[Rectangle<i32, Physical>],
         _: Option<&UserDataMap>,
     ) -> Result<(), GlesError> {
-        let window = Rectangle::new(self.window.loc - place.loc, self.window.size);
-        let outside = Rectangle::subtract_rects_many(damage.iter().copied(), [window]);
+        let shape = self.window.seen_from(place.loc);
+        let window = shape.place;
+        let outside = Rectangle::subtract_rects_many(damage.iter().copied(), shape.core());
         if outside.is_empty() {
             return Ok(());
         }
@@ -148,6 +148,8 @@ impl RenderElement<GlesRenderer> for Shadow {
             Uniform::new("reach", half),
             Uniform::new("blur", self.blur),
             Uniform::new("grain", self.grain),
+            Uniform::new("area", round::edges(window)),
+            Uniform::new("corner", shape.corner),
         ];
         let size = Size::from((place.size.w, place.size.h));
         let (program, strength) = (&self.program, self.strength);

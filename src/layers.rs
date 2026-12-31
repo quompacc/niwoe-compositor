@@ -233,7 +233,8 @@ impl State {
                     .put(one.namespace(), card, &context, view, line, out);
             }
             self.glass.menus(renderer, root, none, at, view, out);
-            self.glass.surface(renderer, root, at, view, None, out);
+            self.glass
+                .surface(renderer, root, at, view, None, None, out);
         }
     }
 }

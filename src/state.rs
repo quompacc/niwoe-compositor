@@ -58,6 +58,7 @@ use crate::look::Look;
 use crate::monitors::Monitor;
 use crate::previews::Previews;
 use crate::real::Real;
+use crate::round::Rings;
 use crate::shadow::Shadows;
 use crate::windows::Known;
 use crate::x11::X11;
@@ -112,6 +113,7 @@ pub struct State {
     pub hud: Hud,
     pub glass: Glass,
     pub shadows: Shadows,
+    pub rings: Rings,
     pub previews: Previews,
     pub held: Option<Held>,
     pub windows: HashMap<Id, Known>,
@@ -257,6 +259,7 @@ impl State {
 
         let glass = Glass::new(screen.renderer());
         let shadows = Shadows::new(screen.renderer());
+        let rings = Rings::new(screen.renderer());
         let capture = Capture::new(&dh);
         let socket = listen(display, event_loop)?;
         let ipc = Ipc::listen(&socket, &event_loop.handle())?;
@@ -273,6 +276,7 @@ impl State {
             hud: Hud::default(),
             glass,
             shadows,
+            rings,
             previews: Previews::default(),
             held: None,
             windows: HashMap::new(),

@@ -11,7 +11,11 @@ uniform sampler2D tex;
 uniform float alpha;
 uniform float saturation;
 uniform float grain;
+uniform vec4 area;
+uniform float corner;
 varying vec2 v_coords;
+
+//_ROUND_
 
 float speckle(vec2 at) {
     vec3 p = fract(vec3(at.xyx) * 0.1031);
@@ -24,5 +28,5 @@ void main() {
     float grey = dot(color, vec3(0.2126, 0.7152, 0.0722));
     color = mix(vec3(grey), color, saturation);
     color += (speckle(gl_FragCoord.xy) - 0.5) * grain;
-    gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0) * inside(gl_FragCoord.xy, area, corner);
 }

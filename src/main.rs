@@ -27,6 +27,7 @@ mod previews;
 mod probe;
 mod programs;
 mod real;
+mod round;
 mod scene;
 mod screen;
 mod shadow;
