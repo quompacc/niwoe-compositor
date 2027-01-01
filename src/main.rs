@@ -5,6 +5,7 @@
 //! from a console without a desktop.
 //! `niwoe-compositor --probe SCRIPT` runs without a screen, see `probe.rs`.
 
+mod acts;
 mod awake;
 mod capture;
 mod cursor;

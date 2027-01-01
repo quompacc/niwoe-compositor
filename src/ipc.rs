@@ -418,7 +418,7 @@ impl State {
                     }),
                     is_focused: focus == Some(win.id),
                     is_floating: true,
-                    is_urgent: false,
+                    is_urgent: known.waiting,
                     layout: WindowLayout {
                         pos_in_scrolling_layout: None,
                         tile_size: (rect.w, rect.h),

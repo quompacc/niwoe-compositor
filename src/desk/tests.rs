@@ -61,6 +61,23 @@ fn a_window_opens_where_the_user_is_and_moves_no_other() {
 }
 
 #[test]
+fn a_window_nobody_asked_for_lies_below_and_leaves_the_keys() {
+    let mut desk = desk(2);
+    desk.open(3, (600.0, 400.0), None);
+    assert!(desk.step_back(3, 2));
+    let order: Vec<_> = desk.shown().map(|w| w.id).collect();
+    assert_eq!((order, desk.focus()), (vec![1, 3, 2], Some(2)));
+    // It goes without taking anything along
+    desk.close(3);
+    assert_eq!(desk.focus(), Some(2));
+    // Nobody can be busy in a window out of sight
+    desk.minimize(2);
+    desk.open(4, (600.0, 400.0), None);
+    assert!(!desk.step_back(4, 2));
+    assert_eq!(desk.focus(), Some(4));
+}
+
+#[test]
 fn windows_do_not_open_exactly_on_each_other() {
     let desk = desk(3);
     let [a, b, c] = [1, 2, 3].map(|id| rect(&desk, id));

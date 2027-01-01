@@ -33,6 +33,10 @@ pub struct Known {
     pub listed: Option<ForeignToplevelHandle>,
     /// The screen whose scale it was told.
     pub told: Option<usize>,
+    /// It came while the user was busy elsewhere, and was not looked at yet.
+    pub waiting: bool,
+    /// Somebody the user works with sent for it before it had a place.
+    pub invited: bool,
     /// The lines round it, known again in the next picture.
     pub lines: [ElementId; 4],
     pub shadow: ElementId,
@@ -82,6 +86,8 @@ impl State {
             ours: false,
             listed: None,
             told: None,
+            waiting: false,
+            invited: false,
             lines: std::array::from_fn(|_| ElementId::new()),
             shadow: ElementId::new(),
             drawn: None,
@@ -162,13 +168,19 @@ impl State {
         let mut news = known.drawn != drawn;
         if !known.placed {
             let parent = top.parent().and_then(|p| self.id_of(&p));
+            let busy = self
+                .desk
+                .focus()
+                .filter(|_| !known.invited && !self.may_take_keys(id));
             self.desk.open(id, taken, parent);
+            let waiting = busy.is_some_and(|busy| self.desk.step_back(id, busy));
             let app = with_states(top.wl_surface(), |states| {
                 let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
                 data.lock().ok()?.app_id.clone()
             });
             if let Some(known) = self.windows.get_mut(&id) {
                 known.placed = true;
+                (known.waiting, known.invited) = (waiting, false);
                 let wish = std::mem::replace(&mut known.wish, Mode::Free);
                 self.desk.set_mode(id, wish);
                 known.ours = app.as_ref().is_some_and(|a| a.starts_with("org.niwoe."));
@@ -250,6 +262,9 @@ impl State {
             .shown()
             .map(|w| (w.id, w.mode, w.place(), self.desk.rect(w)))
             .collect();
+        if let Some(known) = focus.and_then(|id| self.windows.get_mut(&id)) {
+            known.waiting = false;
+        }
         for (id, known) in &self.windows {
             if !shown.iter().any(|(s, ..)| s == id) {
                 self.space.unmap_elem(&known.window);

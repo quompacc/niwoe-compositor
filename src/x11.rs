@@ -18,6 +18,7 @@ use smithay::reexports::rustix::io::dup;
 use smithay::reexports::rustix::net::{
     AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, socket_with,
 };
+use smithay::reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface};
 
 use crate::state::State;
 
@@ -131,6 +132,16 @@ fn door(socket: &Path) -> io::Result<(OwnedFd, OwnedFd)> {
 }
 
 impl State {
+    /// Whether a window comes from an X11 program. They all share one
+    /// connection, so that alone does not make two of them one program.
+    pub fn is_x11(&self, surface: &WlSurface) -> bool {
+        let client = surface.client();
+        let pid = client.and_then(|c| c.get_credentials(&self.display).ok());
+        let name = pid.and_then(|c| std::fs::read_to_string(format!("/proc/{}/comm", c.pid)).ok());
+        // The system keeps only the first 15 letters
+        name.is_some_and(|name| name.trim_end() == &PROGRAM[..15])
+    }
+
     /// Offer X11. Without its program there is none, but all the rest.
     pub fn open_x11(&mut self) {
         match X11::open(&self.events) {

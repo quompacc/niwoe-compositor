@@ -147,6 +147,8 @@ pub struct State {
     pub pointer_hint: Option<(WlSurface, Point<f64, Logical>)>,
     /// The keyboard went to another window.
     pub focus_left: bool,
+    /// What the user did last.
+    pub acts: crate::acts::Acts,
     /// The surfaces that keep the screens on.
     pub awake: Vec<WlSurface>,
     /// What nobody sees gets its beat soon.
@@ -302,6 +304,7 @@ impl State {
             repeating: None,
             pointer_hint: None,
             focus_left: false,
+            acts: Default::default(),
             awake: Vec::new(),
             beating: false,
             count: Arc::new(()),

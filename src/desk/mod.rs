@@ -230,6 +230,23 @@ impl Desk {
         self.focus = Some(id);
     }
 
+    /// A new window lets `busy` keep the keys and lies right below it. Only
+    /// if that one is to be seen.
+    pub fn step_back(&mut self, id: Id, busy: Id) -> bool {
+        let is = |w: &Win, id| w.id == id;
+        if id == busy || !self.shown().any(|w| is(w, busy)) {
+            return false;
+        }
+        let Some(from) = self.windows.iter().position(|w| is(w, id)) else {
+            return false;
+        };
+        let win = self.windows.remove(from);
+        let to = self.windows.iter().position(|w| is(w, busy));
+        self.windows.insert(to.unwrap_or(from), win);
+        self.focus = Some(busy);
+        true
+    }
+
     pub fn close(&mut self, id: Id) {
         let place = self.get(id).map_or(self.here, |w| w.place);
         self.windows.retain(|w| w.id != id);

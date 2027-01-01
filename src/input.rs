@@ -1,5 +1,7 @@
 //! Mouse and keyboard. Both can do everything.
 
+use std::time::Instant;
+
 use niwoe_scene::window::Button as Own;
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
@@ -12,6 +14,7 @@ use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageSta
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, SERIAL_COUNTER, Serial};
 
+use crate::acts::Act;
 use crate::desk::{Edges, Id, Mode, SPACES};
 use crate::hud::{Button, Target};
 use crate::keys::{Command, command};
@@ -83,7 +86,10 @@ impl State {
                 Some(command) if command.when_locked() || !state.lock.is_closed() => {
                     FilterResult::Intercept(command)
                 }
-                _ => FilterResult::Forward,
+                _ => {
+                    state.key_used(sym.modified_sym(), keys);
+                    FilterResult::Forward
+                }
             }
         });
         self.stop_repeat();
@@ -96,6 +102,9 @@ impl State {
     }
 
     pub fn run(&mut self, command: Command) {
+        if !matches!(command, Command::Media(_)) {
+            self.acts.add(Act::Asked, Instant::now());
+        }
         match command {
             Command::Console(number) => return self.go_to_console(number),
             Command::Start(line) | Command::Media(line) => return self.spawn(line),
@@ -243,7 +252,9 @@ impl State {
         } else if state == ButtonState::Pressed && !pointer.is_grabbed() {
             self.desk.be_on(self.desk.place_at(at.x, at.y));
             let menu = self.popup_at(at).is_some() || self.layer_menu_at(at);
-            if !menu {
+            if menu {
+                self.acts.add(Act::Clicked, Instant::now());
+            } else {
                 self.dismiss_popups();
                 if self.pressed(button, at) {
                     return;
@@ -272,9 +283,11 @@ impl State {
             Target::Bar(id) | Target::Chip(id) | Target::Window(id) => id,
         }) else {
             // The bar, the wallpaper, or nothing at all
+            self.acts.add(Act::Asked, Instant::now());
             self.layer_pressed(at);
             return false;
         };
+        self.acts.add(Act::Clicked, Instant::now());
         self.on_layer = None;
         self.desk.raise(id);
         let serial = SERIAL_COUNTER.next_serial();

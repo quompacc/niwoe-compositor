@@ -366,6 +366,9 @@ impl SeatHandler for State {
     }
 }
 
+/// Whether the user worked with the program a token was made for.
+struct InUse(bool);
+
 impl XdgActivationHandler for State {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.protocols.activation
@@ -383,11 +386,14 @@ impl XdgActivationHandler for State {
             return false;
         };
         let client = self.display.backend_handle().get_client_data(id.clone());
+        let in_use = self.is_in_use(&id);
+        data.user_data
+            .insert_if_missing_threadsafe(|| InUse(in_use));
         let boxed = client.is_ok_and(|c| {
             let c = c.downcast_arc::<Client>();
             c.is_ok_and(|c| c.is_sandboxed())
         });
-        !boxed || self.is_in_use(&id)
+        !boxed || in_use
     }
 
     /// A program wants to come forward, such as the browser for a link.
@@ -397,12 +403,28 @@ impl XdgActivationHandler for State {
         data: XdgActivationTokenData,
         surface: WlSurface,
     ) {
-        // Only what the user just caused may take the focus
-        if data.timestamp.elapsed() < TOKEN
-            && let Some(id) = self.id_of(&surface)
-        {
+        let Some(id) = self.id_of(&surface) else {
+            return;
+        };
+        if data.timestamp.elapsed() >= TOKEN {
+            return;
+        }
+        // Only what the user just caused may take the focus. Programs also
+        // make themselves a token when they start.
+        let sent = data.user_data.get::<InUse>().is_some_and(|used| used.0);
+        let invited = sent && !self.acts.typed_since(data.timestamp);
+        let may = invited || self.may_take_keys(id);
+        let Some(known) = self.windows.get_mut(&id) else {
+            return;
+        };
+        if !known.placed {
+            known.invited |= invited;
+        } else if may {
             self.desk.raise(id);
             self.arrange();
+        } else {
+            known.waiting = true;
+            self.ipc.stale = true;
         }
     }
 }
