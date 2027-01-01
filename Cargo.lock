@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "niwoe-config"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "niwoe-i18n",
  "niwoe-sys",
@@ -954,15 +954,15 @@ dependencies = [
 
 [[package]]
 name = "niwoe-freetype"
-version = "0.38.0"
+version = "0.38.1"
 
 [[package]]
 name = "niwoe-i18n"
-version = "0.38.0"
+version = "0.38.1"
 
 [[package]]
 name = "niwoe-scene"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "image",
  "libc",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "niwoe-sys"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "libc",
  "zeroize",
@@ -988,14 +988,14 @@ dependencies = [
 
 [[package]]
 name = "niwoe-tokens"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "niwoe-ui"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "fontdue",
  "niwoe-freetype",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "niwoe-wallpaper"
-version = "0.38.0"
+version = "0.38.1"
 dependencies = [
  "image",
  "libc",
