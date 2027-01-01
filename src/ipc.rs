@@ -541,7 +541,10 @@ impl State {
     }
 }
 
+/// Titles are of strangers: long ones are cut, and nothing in them may
+/// turn a text around or hide in it.
 fn short(text: String) -> String {
+    let text = text.replace(niwoe_sys::words::hidden, " ");
     match text.char_indices().nth(TITLE) {
         Some((end, _)) => text[..end].to_owned(),
         None => text,

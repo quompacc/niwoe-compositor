@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Builds and tests on Arch Linux, like niwoe-shell. The crates of the shell
+# are named by a path beside this repository; their version in Cargo.lock may
+# be a day old, so not --locked.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: docker.io/library/archlinux@sha256:5156130a76cb30d6ac51cf4eddc9973337d5f8cf07eb40cea830850fac016f69
+    env:
+      CARGO_TERM_COLOR: always
+    defaults:
+      run:
+        working-directory: niwoe-compositor
+    steps:
+      - name: Install system packages
+        working-directory: /
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git rustup cargo-deny pam wayland libxkbcommon xkeyboard-config \
+            freetype2 fontconfig libinput libglvnd mesa seatd systemd-libs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: niwoe-compositor
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: quompacc/niwoe-shell
+          path: niwoe-shell-leiste
+      - run: |
+          rustup set profile minimal
+          rustup toolchain install
+      - run: cargo fmt -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo deny check
