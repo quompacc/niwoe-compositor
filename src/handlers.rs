@@ -15,13 +15,15 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::Res
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
+use smithay::reexports::wayland_server::protocol::wl_subcompositor::Error as SubsurfaceError;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::{Client as WlClient, Resource};
 use smithay::utils::{Rectangle, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface,
+    CompositorClientState, CompositorHandler, CompositorState, get_children, get_parent,
+    is_sync_subsurface,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::fractional_scale::{FractionalScaleHandler, with_fractional_scale};
@@ -52,6 +54,23 @@ use crate::state::{Client, State};
 /// So long after a click a program may still come forward.
 const TOKEN: Duration = Duration::from_secs(10);
 
+/// So deep surfaces and menus may lie in each other. Smithay follows them by
+/// recursion: without an end a program could take the whole session down.
+const LEVELS: usize = 32;
+
+/// Whether the tree that `surface` has just become a part of is too deep.
+/// It may grow from either end, so what is below counts as well.
+fn is_too_deep(surface: &WlSurface) -> bool {
+    let above = std::iter::successors(Some(surface.clone()), get_parent);
+    let mut levels = above.take(LEVELS + 1).count();
+    let mut level = get_children(surface);
+    while !level.is_empty() && levels <= LEVELS {
+        levels += 1;
+        level = level.iter().flat_map(get_children).collect();
+    }
+    levels > LEVELS
+}
+
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.protocols.compositor
@@ -64,6 +83,13 @@ impl CompositorHandler for State {
 
     fn new_surface(&mut self, surface: &WlSurface) {
         crate::fences::watch(surface);
+    }
+
+    fn new_subsurface(&mut self, surface: &WlSurface, _: &WlSurface) {
+        if is_too_deep(surface) {
+            tracing::warn!("a program put surfaces into each other without end");
+            surface.post_error(SubsurfaceError::BadSurface, "too many levels");
+        }
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -119,6 +145,18 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
+        let above = |popup: &PopupSurface| {
+            let found = self.popups.find_popup(&popup.get_parent_surface()?)?;
+            match found {
+                PopupKind::Xdg(popup) => Some(popup),
+                PopupKind::InputMethod(_) => None,
+            }
+        };
+        if std::iter::successors(Some(surface.clone()), above).count() > LEVELS {
+            tracing::warn!("a program opened menus from menus without end");
+            let wrong = surface.wl_surface();
+            return wrong.post_error(SubsurfaceError::BadSurface, "too many levels");
+        }
         self.keep_on_screen(&surface);
         let _ = self.popups.track_popup(PopupKind::Xdg(surface));
     }

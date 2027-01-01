@@ -14,8 +14,8 @@ use std::time::Duration;
 use smithay::backend::input::InputTime;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::surface::render_elements_from_surface_tree;
-use smithay::desktop::WindowSurfaceType;
 use smithay::desktop::utils::{send_frames_surface_tree, under_from_surface_tree};
+use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -35,6 +35,8 @@ use crate::state::State;
 /// How long the lock screen may take to draw before the windows go anyway.
 const PATIENCE: Duration = Duration::from_secs(1);
 const LOCK_SCREEN: &str = "niwoe-lock";
+/// The dialogs of `niwoe-polkit`.
+const DIALOG: &str = "niwoe-polkit";
 const CALLS: u32 = 5;
 const AGAIN: Duration = Duration::from_secs(5);
 
@@ -50,6 +52,8 @@ pub struct Lock {
     owner: Option<ExtSessionLockV1>,
     /// How often a new lock screen was started for one that died.
     calls: u32,
+    /// One is being started.
+    calling: bool,
     /// One for every screen.
     surfaces: Vec<(Output, LockSurface)>,
 }
@@ -114,6 +118,7 @@ impl SessionLockHandler for State {
             monitor.veiled = false;
         }
         self.let_all_go();
+        self.close_dialogs();
         let timer = Timer::from_duration(PATIENCE);
         let added = self.events.insert_source(timer, move |_, (), state| {
             if state.lock.asked.is_some() && state.lock.owner.as_ref() == Some(&owner) {
@@ -174,6 +179,17 @@ impl State {
         self.beat_unseen();
     }
 
+    /// A question for a password or a touch of the key is not answered by
+    /// whoever comes by while nobody can see it.
+    fn close_dialogs(&self) {
+        for monitor in &self.monitors {
+            let layers = layer_map_for_output(&monitor.output);
+            for layer in layers.layers().filter(|l| l.namespace() == DIALOG) {
+                layer.layer_surface().send_close();
+            }
+        }
+    }
+
     /// Keys and pointer go to whom they belong now.
     fn come_back(&mut self) {
         self.arrange();
@@ -189,6 +205,7 @@ impl State {
         self.lock = Lock {
             locked: true,
             calls: self.lock.calls,
+            calling: self.lock.calling,
             ..Lock::default()
         };
         self.come_back();
@@ -197,9 +214,13 @@ impl State {
 
     /// Without a lock screen nobody could unlock: start one, a few times.
     fn call_lock_screen(&mut self) {
+        if std::mem::replace(&mut self.lock.calling, true) {
+            return;
+        }
         let timer = Timer::from_duration(PATIENCE);
-        let _ = self.events.insert_source(timer, |_, (), state| {
+        let set = self.events.insert_source(timer, |_, (), state| {
             if !state.lock.is_closed() || state.lock.is_owned() {
+                state.lock.calling = false;
                 return TimeoutAction::Drop;
             }
             if state.lock.calls >= CALLS {
@@ -210,6 +231,7 @@ impl State {
             state.spawn(LOCK_SCREEN);
             TimeoutAction::ToDuration(AGAIN)
         });
+        self.lock.calling = set.is_ok();
     }
 
     /// After every round of events: is the lock screen still there?
@@ -220,11 +242,12 @@ impl State {
         let before = self.lock.surfaces.len();
         self.lock.surfaces.retain(|(_, s)| s.alive());
         if self.lock.surfaces.len() < before {
-            if self.lock.surfaces.is_empty() {
-                tracing::warn!("the lock screen is gone, the session stays locked");
-                self.call_lock_screen();
-            }
             self.come_back();
+        }
+        // However it went: before its first picture, or with its screen
+        if self.lock.locked && !self.lock.is_owned() && !self.lock.calling {
+            tracing::warn!("the lock screen is gone, the session stays locked");
+            self.call_lock_screen();
         }
     }
 
@@ -236,6 +259,10 @@ impl State {
         // On every screen at once, so that none stays behind
         let mut all = self.monitors.iter().filter(|m| !m.absent);
         let ready = all.all(|m| self.lock.on(&m.output).is_some_and(has_picture));
+        if ready {
+            // This one works; the next that dies gets all its tries
+            self.lock.calls = 0;
+        }
         if ready && !self.lock.hidden {
             self.lock.hidden = true;
             self.come_back();

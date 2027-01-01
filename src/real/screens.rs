@@ -61,8 +61,14 @@ impl Lit {
             return;
         }
         self.modes = modes.to_vec();
+        // Not the one in use: without it the screen has no size, until and
+        // unless it takes another
+        let now = self.output.current_mode();
+        let known: Vec<Mode> = modes.iter().map(|m| Mode::from(*m)).collect();
         for old in self.output.modes() {
-            self.output.delete_mode(old);
+            if Some(old) != now && !known.contains(&old) {
+                self.output.delete_mode(old);
+            }
         }
         for mode in modes {
             self.output.add_mode(Mode::from(*mode));

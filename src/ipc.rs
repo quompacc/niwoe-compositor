@@ -18,6 +18,7 @@ use niri_ipc::{
 };
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode as Readiness, PostAction};
+use smithay::reexports::rustix::net::sockopt;
 use smithay::reexports::wayland_server::Resource;
 
 use crate::capture::Source;
@@ -112,6 +113,8 @@ impl State {
         {
             return;
         }
+        // Room for the list of very many windows in one go
+        let _ = sockopt::set_socket_send_buffer_size(&stream, 1 << 20);
         let (mut waiting, counted) = (Vec::new(), self.ipc.count.clone());
         let source = Generic::new(stream, Interest::READ, Readiness::Level);
         let added = self.events.insert_source(source, move |_, stream, state| {

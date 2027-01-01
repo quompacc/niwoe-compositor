@@ -122,15 +122,17 @@ impl Previews {
             };
             let room = placed(preview.asked.part, card);
             let size = texels(picture.texture.size());
+            // Told in the units of the desk, shown to the pixel: what those
+            // units cannot say at this scale is cut off, never stretched
+            let told = size.to_f64().to_logical(view.scale);
+            let told = Size::<i32, Logical>::from((told.w as i32, told.h as i32));
+            let size: Size<i32, Physical> = told.to_f64().to_physical(view.scale).to_i32_round();
             let at =
                 room.loc + Point::from(((room.size.w - size.w) / 2, (room.size.h - size.h) / 2));
             if preview.private && view.is_copy() {
                 out.push(cover(Rectangle::new(at, size)));
                 continue;
             }
-            // Told in the units of the desk, shown to the pixel
-            let told = size.to_f64().to_logical(view.scale);
-            let told = Size::<i32, Logical>::from((told.w.ceil() as i32, told.h.ceil() as i32));
             let all = Size::<i32, Logical>::from((size.w, size.h)).to_f64();
             let piece = TextureRenderElement::from_static_texture(
                 picture.id.clone(),

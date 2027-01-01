@@ -266,7 +266,7 @@ impl State {
                 let output = &self.monitors[place].output;
                 tell_scale(known.toplevel().wl_surface(), output);
             }
-            let size = Size::from((rect.w as i32, rect.h as i32));
+            let size = Size::from((rect.w.max(1.0) as i32, rect.h.max(1.0) as i32));
             let top = known.toplevel();
             top.with_pending_state(|state| {
                 state.size = Some(size);
