@@ -72,9 +72,12 @@ fn comfortable(pixels: Size<i32, Physical>, size: Size<i32, Raw>) -> f64 {
     const PLAIN: f64 = 110.0;
     /// Smaller than that nothing fits on the screen.
     const ROOM: f64 = 720.0;
+    /// Up to Full HD there is no room to give away: on a laptop it is dense
+    /// enough for a quarter more, which nobody wants there.
+    const FULL_HD: f64 = 1920.0;
     let (w, h) = (f64::from(pixels.w), f64::from(pixels.h));
     let (mm_w, mm_h) = (f64::from(size.w), f64::from(size.h));
-    if mm_w < 50.0 || mm_h < 50.0 {
+    if mm_w < 50.0 || mm_h < 50.0 || w.max(h) <= FULL_HD {
         return 1.0;
     }
     let density = w.hypot(h) / (mm_w.hypot(mm_h) / 25.4);
@@ -257,6 +260,11 @@ mod tests {
         assert_eq!(scale((3840, 2160), (597, 336)), 1.5);
         assert_eq!(scale((1920, 1080), (531, 299)), 1.0);
         assert_eq!(scale((2880, 1800), (302, 189)), 2.25);
+        // Laptops with Full HD, of 15.6, 14 and 13.3 inches, one turned
+        assert_eq!(scale((1920, 1080), (344, 194)), 1.0);
+        assert_eq!(scale((1920, 1200), (302, 189)), 1.0);
+        assert_eq!(scale((1920, 1080), (294, 165)), 1.0);
+        assert_eq!(scale((1080, 1920), (194, 344)), 1.0);
         // A virtual machine, and a projector that says nothing
         assert_eq!(scale((1280, 800), (0, 0)), 1.0);
     }
